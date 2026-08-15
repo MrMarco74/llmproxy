@@ -100,6 +100,8 @@ Klartext zurückgegeben. Details und curl-Beispiele: [api.md](api.md).
 | POST | `/v1/chat/completions` | OpenAI-kompatibel → übersetzt zu `/api/chat` |
 | POST | `/v1/embeddings` | OpenAI-kompatible Embeddings |
 | POST | `/api/embeddings` | Native Ollama Embeddings |
+| POST | `/v1/messages` | Natives Anthropic-Wire-Format-Passthrough (z.B. Claude Code mit `ANTHROPIC_BASE_URL`/`ANTHROPIC_AUTH_TOKEN` + eigenem API-Key) — reines Frontier-Passthrough, kein lokales Routing. Siehe [README §Using Claude Code through llmproxy](../README.md#using-claude-code-through-llmproxy). |
+| POST | `/v1/logs` | OTLP/HTTP-JSON-Log-Ingest für Claude Codes natives OpenTelemetry-Export (`CLAUDE_CODE_ENABLE_TELEMETRY=1`) — loggt `api_request`-Events (Tokens, Modell, Dauer, optional Prompt/Response-Volltext) genau wie jeden anderen proxied Request in `requests`/`budgets`. Einziger Weg, Pro/Max-Abo-Nutzung (OAuth, kein API-Key) zu erfassen, da kein Request-Routing durch llmproxy stattfindet und daher **keine** Guardrail-Durchsetzung möglich ist (Request ist zum Zeitpunkt des Log-Exports bereits gelaufen). |
 
 ### Status & Monitoring
 

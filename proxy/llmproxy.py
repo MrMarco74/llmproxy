@@ -464,7 +464,7 @@ async def _run_guardrails(prompt_text: str, token_name: str, client_ip: str, bod
 
 
 async def _guard_safeguards(request: Request):
-    if request.url.path not in ["/api/chat", "/api/generate", "/v1/chat/completions"]:
+    if request.url.path not in ["/api/chat", "/api/generate", "/v1/chat/completions", "/v1/messages"]:
         return
         
     try:
@@ -2098,6 +2098,258 @@ async def _proxy_frontier_openai(request, body, model, stream, client_ip, ua, cx
         await _check_budget_warnings(token_name, is_frontier=True)
         
     return StreamingResponse(sse(), media_type="text/event-stream")
+
+
+def _get_frontier_provider_type(model: str) -> str | None:
+    """Provider `type` (default "openai") for a configured frontier model,
+    or None if `model` isn't configured on any enabled frontier provider.
+    Kept separate from _get_frontier_target (which only ever returns
+    (base_url, api_key)) so the many existing OpenAI-format call sites
+    don't need to change how they unpack that tuple."""
+    if not _frontier_cfg.get("enabled", False):
+        return None
+    for provider, config in _frontier_cfg.get("providers", {}).items():
+        if model in config.get("models", []):
+            return config.get("type", "openai")
+    return None
+
+
+def _inject_anthropic_cache_control(body: dict) -> None:
+    """Marks the tail of a long top-level `system` prompt as cacheable, the
+    native-Anthropic-format equivalent of the OpenAI-format system-message
+    handling in _proxy_frontier_openai above. Claude Code sends the same
+    (large, mostly-static) system prompt on every turn, so this is where
+    the actual cost savings come from."""
+    system = body.get("system")
+    if not system:
+        return
+    if isinstance(system, str):
+        if _text_content_len(system) > 1024:
+            body["system"] = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+    elif isinstance(system, list):
+        if sum(_text_content_len(b.get("text", "")) for b in system if isinstance(b, dict)) > 1024:
+            for block in reversed(system):
+                if isinstance(block, dict) and block.get("type") == "text":
+                    block["cache_control"] = {"type": "ephemeral"}
+                    break
+
+
+async def _proxy_frontier_anthropic(request, body, model, stream, client_ip, ua, cx_score, base_url, api_key, token_name=None):
+    """Native-Anthropic-wire-format counterpart to _proxy_frontier_openai:
+    used for clients (Claude Code) that already speak Anthropic's /v1/messages
+    protocol natively, so the body is passed through unmodified (no OpenAI
+    <-> native translation) -- only logging/guardrail/budget bookkeeping is
+    layered on top, same as every other proxied endpoint."""
+    token_name = token_name or client_ip
+    _inject_anthropic_cache_control(body)
+    headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01", "Content-Type": "application/json"}
+    prompt_text = _extract_last_user_message(body)[:2000]
+
+    hostname = _resolve_hostname(client_ip)
+    pred_dur = _predict_duration(model, cx_score)
+    num_messages = len(body.get("messages", []))
+    has_tools = bool(body.get("tools"))
+
+    t0 = time.monotonic()
+    _rid = _req_start(model, client_ip, token_name, "/v1/messages (frontier)")
+
+    def _log(pt, ct, dur, status=200, ttft=None, ntc=0, resp_text=""):
+        tps = round(ct / dur, 1) if dur > 0 and ct > 0 else None
+        _db_insert_request(
+            model=model, prompt_tokens=pt, completion_tokens=ct, total_tokens=pt+ct,
+            duration_s=round(dur, 3), tokens_per_second=tps, ttft_s=round(ttft, 3) if ttft else None,
+            client_ip=client_ip, token_name=token_name, user_agent=ua, endpoint="/v1/messages",
+            stream=int(stream), num_messages=num_messages, has_tools=int(has_tools),
+            num_tool_calls=ntc, num_ctx=None, status_code=status,
+            complexity_score=cx_score, predicted_duration_s=pred_dur,
+            routed_from=None, hostname=hostname, prompt_text=prompt_text, response_text=resp_text[:2000],
+            is_frontier=1
+        )
+        _add_budget_usage(token_name, pt+ct, is_frontier=True, model=model,
+                           prompt_tokens=pt, completion_tokens=ct)
+        return tps
+
+    endpoint = f"{base_url.rstrip('/')}/v1/messages"
+
+    if not stream:
+        try:
+            resp = await _client.post(endpoint, json=body, headers=headers)
+        except Exception:
+            _db_log_failure(model=model, client_ip=client_ip, token_name=token_name, endpoint="/v1/messages", status_code=500, failure_reason="frontier_upstream_error", last_user_message=prompt_text)
+            _req_end(_rid)
+            raise
+        dur = time.monotonic() - t0
+        _req_end(_rid)
+        if resp.status_code != 200:
+            _db_log_failure(model=model, client_ip=client_ip, token_name=token_name, endpoint="/v1/messages", status_code=resp.status_code, failure_reason="frontier_upstream_error", last_user_message=prompt_text)
+            return Response(content=resp.content, media_type="application/json", status_code=resp.status_code)
+        data = resp.json()
+        usage = data.get("usage", {})
+        pt = usage.get("input_tokens", 0)
+        ct = usage.get("output_tokens", 0)
+        resp_text = "".join(b.get("text", "") for b in data.get("content", []) if isinstance(b, dict) and b.get("type") == "text")
+        ntc = sum(1 for b in data.get("content", []) if isinstance(b, dict) and b.get("type") == "tool_use")
+        _log(pt, ct, dur, status=200, ntc=ntc, resp_text=resp_text)
+        await _check_budget_warnings(token_name, is_frontier=True)
+        return Response(content=resp.content, media_type="application/json", status_code=resp.status_code)
+
+    pt_acc = ct_acc = ntc_acc = 0
+    ttft_s = None
+
+    async def sse():
+        nonlocal pt_acc, ct_acc, ntc_acc, ttft_s
+        content_acc = []
+        try:
+            async with _client.stream("POST", endpoint, json=body, headers=headers) as upstream:
+                async for line in upstream.aiter_lines():
+                    if not line.strip():
+                        continue
+                    if ttft_s is None:
+                        ttft_s = time.monotonic() - t0
+                    yield f"{line}\n"
+                    if line.startswith("data: "):
+                        try:
+                            d = json.loads(line[6:])
+                        except json.JSONDecodeError:
+                            continue
+                        etype = d.get("type")
+                        if etype == "message_start":
+                            usage = d.get("message", {}).get("usage", {})
+                            pt_acc = usage.get("input_tokens", pt_acc)
+                            ct_acc = usage.get("output_tokens", ct_acc)
+                        elif etype == "content_block_start":
+                            block = d.get("content_block", {})
+                            if block.get("type") == "tool_use":
+                                ntc_acc += 1
+                        elif etype == "content_block_delta":
+                            delta = d.get("delta", {})
+                            if delta.get("type") == "text_delta":
+                                content_acc.append(delta.get("text", ""))
+                        elif etype == "message_delta":
+                            usage = d.get("usage", {})
+                            if "output_tokens" in usage:
+                                ct_acc = usage["output_tokens"]
+        except Exception:
+            _db_log_failure(model=model, client_ip=client_ip, token_name=token_name, endpoint="/v1/messages", status_code=500, failure_reason="frontier_upstream_error", last_user_message=prompt_text)
+            raise
+        finally:
+            _req_end(_rid)
+        dur = time.monotonic() - t0
+        resp_text = "".join(content_acc)
+        _log(pt_acc, ct_acc, dur, ttft=ttft_s, ntc=ntc_acc, resp_text=resp_text)
+        await _check_budget_warnings(token_name, is_frontier=True)
+
+    return StreamingResponse(sse(), media_type="text/event-stream")
+
+
+@app.post("/v1/messages", dependencies=[Depends(_guard_stop_all), Depends(_guard_gaming), Depends(_guard_blocked), Depends(_guard_safeguards)])
+async def proxy_anthropic(request: Request):
+    """Native Anthropic-wire-format passthrough, for clients (Claude Code)
+    that speak /v1/messages directly rather than the OpenAI-compatible
+    surface. Pure frontier passthrough by design -- no local/Ollama routing
+    or fallback, since a native Anthropic request has nowhere local to go."""
+    client_ip = _get_client_ip(request)
+    token_name = _get_token_name(request)
+    ua = request.headers.get("user-agent", "")
+    body = await request.json()
+    model = body.get("model", "unknown")
+    stream = body.get("stream", False)
+    cx_score = _compute_complexity(body)
+
+    client_cfg = _get_client_config(token_name)
+    frontier = _get_frontier_target(model)
+    provider_type = _get_frontier_provider_type(model)
+
+    if not frontier or provider_type != "anthropic":
+        raise HTTPException(status_code=400, detail={"error": f"model {model} has no configured Anthropic frontier provider"})
+    if not client_cfg.get("frontier_allowed", False):
+        raise HTTPException(status_code=403, detail={"error": "Frontier models are not allowed for this client"})
+    allowed_frontier = client_cfg.get("frontier_models", "*")
+    if not _is_model_in_list(model, allowed_frontier):
+        raise HTTPException(status_code=403, detail={"error": f"frontier model {model} not allowed for client {client_ip}"})
+
+    _guard_budget_sync(token_name, is_frontier=True)
+    return await _proxy_frontier_anthropic(request, body, model, stream, client_ip, ua, cx_score, frontier[0], frontier[1], token_name=token_name)
+
+
+def _otlp_attrs_to_dict(attributes: list) -> dict:
+    """Unpacks an OTLP/JSON attributes list ([{"key": ..., "value":
+    {"stringValue"|"intValue"|"doubleValue"|"boolValue": ...}}, ...]) into a
+    plain dict -- the JSON mapping of protobuf's oneof AnyValue means each
+    value dict has exactly one of these type-keyed fields set."""
+    out = {}
+    for attr in attributes or []:
+        key = attr.get("key")
+        value = attr.get("value", {})
+        for type_key in ("stringValue", "intValue", "doubleValue", "boolValue"):
+            if type_key in value:
+                v = value[type_key]
+                out[key] = int(v) if type_key == "intValue" else v
+                break
+    return out
+
+
+def _ingest_otel_logs(body: dict, token_name: str, client_ip: str) -> int:
+    """Parses an OTLP/HTTP-JSON ExportLogsServiceRequest from Claude Code's
+    native telemetry export (CLAUDE_CODE_ENABLE_TELEMETRY=1) and logs each
+    `api_request` event the same way any other proxied request is logged --
+    this is how Claude-Code-Pro/Max usage (OAuth, no API key llmproxy could
+    otherwise see) still shows up in llmproxy's own requests/budgets tables,
+    since Claude Code emits this independently of which auth method it used
+    against Anthropic. Records are grouped by `prompt.id` so a `user_prompt`/
+    `assistant_response` pair in the same export batch (default export
+    interval is 5s, so they usually land together) can fill in prompt_text/
+    response_text on the same row as the matching `api_request`. Returns the
+    number of api_request events logged."""
+    groups: dict[str, dict] = {}
+    for resource_log in body.get("resourceLogs", []):
+        for scope_log in resource_log.get("scopeLogs", []):
+            for record in scope_log.get("logRecords", []):
+                attrs = _otlp_attrs_to_dict(record.get("attributes", []))
+                event_name = attrs.get("event.name") or record.get("body", {}).get("stringValue", "")
+                prompt_id = attrs.get("prompt.id")
+                if not prompt_id or event_name not in ("api_request", "user_prompt", "assistant_response"):
+                    continue
+                groups.setdefault(prompt_id, {})[event_name] = attrs
+
+    logged = 0
+    for prompt_id, events in groups.items():
+        api_req = events.get("api_request")
+        if not api_req:
+            continue
+        model = api_req.get("model", "unknown")
+        pt = api_req.get("input_tokens", 0)
+        ct = api_req.get("output_tokens", 0)
+        cache_read = api_req.get("cache_read_tokens", 0)
+        cache_creation = api_req.get("cache_creation_tokens", 0)
+        total = pt + ct + cache_read + cache_creation
+        _db_insert_request(
+            model=model, prompt_tokens=pt, completion_tokens=ct, total_tokens=total,
+            duration_s=api_req.get("duration_ms", 0) / 1000, client_ip=client_ip, token_name=token_name,
+            user_agent="claude-code", endpoint="/v1/logs (otel)", stream=0,
+            status_code=200, is_frontier=1,
+            prompt_text=(events.get("user_prompt") or {}).get("prompt", ""),
+            response_text=(events.get("assistant_response") or {}).get("response", ""),
+        )
+        _add_budget_usage(token_name, total, is_frontier=True, model=model, prompt_tokens=pt, completion_tokens=ct)
+        logged += 1
+    return logged
+
+
+@app.post("/v1/logs", dependencies=[Depends(_guard_blocked)])
+async def otel_ingest_logs(request: Request):
+    """Receives Claude Code's native OTLP/HTTP-JSON log export
+    (OTEL_EXPORTER_OTLP_ENDPOINT pointed at llmproxy, OTEL_LOGS_EXPORTER=otlp,
+    OTEL_EXPORTER_OTLP_PROTOCOL=http/json). Auth reuses the normal client
+    bearer token via OTEL_EXPORTER_OTLP_HEADERS -- no separate credential.
+    Not a live request guardrail path (the request already happened by the
+    time this fires), so none of the other _guard_* dependencies apply here."""
+    token_name = _get_token_name(request)
+    client_ip = _get_client_ip(request)
+    body = await request.json()
+    n = _ingest_otel_logs(body, token_name, client_ip)
+    logger.info(f"[otel] {n} api_request event(s) von {token_name} geloggt")
+    return {}
 
 
 @app.post("/v1/chat/completions", dependencies=[Depends(_guard_stop_all), Depends(_guard_gaming), Depends(_guard_blocked), Depends(_guard_safeguards)])

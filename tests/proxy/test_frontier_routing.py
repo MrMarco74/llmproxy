@@ -84,3 +84,62 @@ def test_get_fallback_frontier_mapped_model_without_frontier_provider_returns_no
         assert llmproxy._get_fallback_frontier("qwen3:8b") is None
     finally:
         llmproxy._frontier_cfg = original
+
+
+def test_get_frontier_provider_type_defaults_to_openai(llmproxy_module, frontier_model):
+    # frontier_model's provider config has no "type" key at all.
+    assert llmproxy_module._get_frontier_provider_type(frontier_model) == "openai"
+
+
+def test_get_frontier_provider_type_returns_configured_type(llmproxy_module):
+    llmproxy = llmproxy_module
+    original = llmproxy._frontier_cfg
+    llmproxy._frontier_cfg = {
+        "enabled": True,
+        "providers": {"anthropic_direct": {"type": "anthropic", "base_url": "https://api.anthropic.com",
+                                            "models": ["claude-test-model"]}},
+    }
+    try:
+        assert llmproxy._get_frontier_provider_type("claude-test-model") == "anthropic"
+    finally:
+        llmproxy._frontier_cfg = original
+
+
+def test_get_frontier_provider_type_unknown_model_returns_none(llmproxy_module, frontier_model):
+    assert llmproxy_module._get_frontier_provider_type("not-a-configured-model") is None
+
+
+def test_get_frontier_provider_type_disabled_provider_returns_none(llmproxy_module):
+    llmproxy = llmproxy_module
+    original = llmproxy._frontier_cfg
+    llmproxy._frontier_cfg = {"enabled": False, "providers": {}}
+    try:
+        assert llmproxy._get_frontier_provider_type("anything") is None
+    finally:
+        llmproxy._frontier_cfg = original
+
+
+def test_inject_anthropic_cache_control_short_system_prompt_untouched(llmproxy_module):
+    body = {"system": "short prompt", "messages": []}
+    llmproxy_module._inject_anthropic_cache_control(body)
+    assert body["system"] == "short prompt"
+
+
+def test_inject_anthropic_cache_control_long_string_system_prompt_gets_marked(llmproxy_module):
+    long_prompt = "x" * 2000
+    body = {"system": long_prompt, "messages": []}
+    llmproxy_module._inject_anthropic_cache_control(body)
+    assert body["system"] == [{"type": "text", "text": long_prompt, "cache_control": {"type": "ephemeral"}}]
+
+
+def test_inject_anthropic_cache_control_long_block_list_system_prompt_gets_marked(llmproxy_module):
+    long_text = "x" * 2000
+    body = {"system": [{"type": "text", "text": long_text}], "messages": []}
+    llmproxy_module._inject_anthropic_cache_control(body)
+    assert body["system"][0]["cache_control"] == {"type": "ephemeral"}
+
+
+def test_inject_anthropic_cache_control_no_system_prompt_is_noop(llmproxy_module):
+    body = {"messages": []}
+    llmproxy_module._inject_anthropic_cache_control(body)
+    assert "system" not in body

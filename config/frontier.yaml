@@ -12,3 +12,10 @@ providers:
     models:
     - anthropic/claude-3.5-sonnet
     - anthropic/claude-3-opus
+  anthropic_direct:
+    type: anthropic
+    api_key: ''
+    base_url: https://api.anthropic.com
+    models:
+    - claude-opus-4-5-20251101
+    - claude-sonnet-4-5-20250929

@@ -110,7 +110,7 @@ docker compose up -d
 Default config files live in `config/` in this repo. `install.sh` copies them to `/opt/llmproxy/` on the proxy host on first install (existing files there are never overwritten):
 
 - `clients.yaml` — Token budgets, model whitelists, and block rules per IP.
-- `frontier.yaml` — Upstream OpenAI-compatible API credentials (e.g. Gemini, Groq, OpenRouter).
+- `frontier.yaml` — Upstream frontier-LLM API credentials. Each provider has an optional `type:` (`openai`, the default, or `anthropic`); `openai`-type providers speak the OpenAI-compatible `/chat/completions` wire format (Gemini, Groq, OpenRouter), `anthropic`-type providers speak Anthropic's native `/v1/messages` format.
 - `routing.yaml` — Auto-router rules based on request complexity.
 - `eviction.yaml` — VRAM idle eviction configuration.
 - `notifications.yaml` — Notification events configuration.
@@ -121,6 +121,56 @@ Default config files live in `config/` in this repo. `install.sh` copies them to
 Client bearer tokens and frontier provider API keys are **not** stored in
 these YAML files — they live Fernet-encrypted in the `secrets` DB table
 (see [docs/technical.md §3](docs/technical.md#3-datenbank-schema)).
+
+## Using Claude Code through llmproxy
+
+Claude Code (the CLI) speaks Anthropic's native `/v1/messages` API directly and
+respects `ANTHROPIC_BASE_URL`/`ANTHROPIC_AUTH_TOKEN`, so it can be pointed at
+llmproxy instead of `api.anthropic.com` — traffic still gets logged, DLP-checked,
+and counted against the client's budget/chargeback, just like any other client.
+
+1. Configure an `anthropic`-type frontier provider in `frontier.yaml` (see
+   above) with a real Anthropic API key, and give the calling client's
+   `clients.yaml` entry `frontier_allowed: true`.
+2. Point Claude Code at llmproxy:
+   ```
+   export ANTHROPIC_BASE_URL="https://<proxy-host>:<port>"
+   export ANTHROPIC_AUTH_TOKEN="<the client's llmproxy bearer token>"
+   ```
+llmproxy forwards the request to `{base_url}/v1/messages` with the configured
+provider's real API key — the client's llmproxy token is never sent to
+Anthropic. Streaming responses are passed through as real Anthropic SSE
+events (unmodified), so Claude Code sees exactly what it would talking to
+Anthropic directly.
+
+Note this uses a separate, pay-as-you-go Anthropic API key — its usage is
+billed independently of a Claude Pro/Max subscription, not drawn from it.
+
+### Logging Claude Code Pro/Max usage instead (no API key, no routing control)
+
+If you use Claude Code with a Pro/Max subscription (`claude login`, OAuth) —
+not an API key — its traffic can't be routed through llmproxy the way above
+(there's no llmproxy-controlled API key to swap in, and the OAuth session is
+tied to Anthropic's own endpoint). Claude Code does, however, support
+sending its own OpenTelemetry usage telemetry to any endpoint, independent
+of which auth method it used against Anthropic — llmproxy exposes an
+OTLP/HTTP-JSON log receiver at `/v1/logs` for exactly this, and logs each
+`api_request` event the same way as any other proxied request (same
+`requests`/`budgets` tables, same dashboard, same chargeback report). This
+gives you logging + token counting, but **not** request-time guardrail
+enforcement — the request has already happened by the time the telemetry
+arrives.
+
+```
+export CLAUDE_CODE_ENABLE_TELEMETRY=1
+export OTEL_LOGS_EXPORTER=otlp
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/json
+export OTEL_EXPORTER_OTLP_ENDPOINT="https://<proxy-host>:<port>"
+export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <the client's llmproxy bearer token>"
+# Optional: full-text logging of prompts/responses (off by default)
+export OTEL_LOG_USER_PROMPTS=1
+export OTEL_LOG_ASSISTANT_RESPONSES=1
+```
 
 ## Access control (RBAC)
 
