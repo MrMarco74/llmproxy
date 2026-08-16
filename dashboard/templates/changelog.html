@@ -8,6 +8,19 @@
 
 <div class="grid grid-cols-1 gap-4 mb-4 max-w-4xl">
 
+  <div class="card relative pl-10 border-l-4 border-l-[#89dceb]">
+    <div class="absolute left-[-11px] top-4 w-5 h-5 rounded-full bg-[#89dceb] border-4 border-[#1e1e2e]"></div>
+    <div class="flex justify-between items-center mb-2">
+      <h2 class="font-bold text-[#89dceb] text-lg">v2.19.0 &mdash; Nativer Anthropic-Passthrough, Claude-Code-Pro/Max-Logging &amp; Routing-Fix</h2>
+      <span class="text-sm text-[#7f849c]">15. August 2026</span>
+    </div>
+    <ul class="list-disc pl-5 space-y-2 text-[#cdd6f4] text-sm">
+      <li><strong>Nativer Anthropic-Frontier-Endpunkt:</strong> Neuer <code>POST /v1/messages</code> spricht das Anthropic-Wire-Format direkt (<code>x-api-key</code>, Content-Block-Usage, natives Streaming) &mdash; f&uuml;r Clients wie Claude Code, die nicht &uuml;bers OpenAI-kompatible Format gehen, sondern direkt mit einem separat abgerechneten API-Key gegen <code>/v1/messages</code> sprechen. Logging/Token-Z&auml;hlung laufen wie gewohnt &uuml;ber dieselbe Requests-/Budget-Pipeline.</li>
+      <li><strong>Claude-Code-Pro/Max-Nutzung sichtbar:</strong> Neuer <code>POST /v1/logs</code>-Ingest f&uuml;r Claude Codes natives OpenTelemetry-Export (<code>CLAUDE_CODE_ENABLE_TELEMETRY=1</code>) &mdash; bisher blieb jede Session, die per Pro/Max-Abo (OAuth) statt API-Key l&auml;uft, komplett unsichtbar, weil dieser Traffic nie durch den Proxy floss. Landet in denselben Tabellen wie jeder andere geloggte Request.</li>
+      <li><strong>Bugfix Routing nach GPU-Umbau:</strong> Seit dem Ausbau der RTX 3060 (siehe v2.18.x-Historie) wurde ein leerer Modell-Katalog von Upstream&nbsp;1 f&auml;lschlich weiterhin als "noch nicht gepollt" statt als "dauerhaft tot" gewertet &mdash; jede Anfrage mit unbekanntem Modellnamen landete dadurch still in einem nicht mehr existenten Upstream, statt ein sauberes "Modell nicht gefunden" vom tats&auml;chlich laufenden Upstream zu bekommen. Routing pr&uuml;ft jetzt den echten Health-Status statt eines leeren Katalogs als Signal zu missbrauchen.</li>
+    </ul>
+  </div>
+
   <div class="card relative pl-10 border-l-4 border-l-[#cba6f7]">
     <div class="absolute left-[-11px] top-4 w-5 h-5 rounded-full bg-[#cba6f7] border-4 border-[#1e1e2e]"></div>
     <div class="flex justify-between items-center mb-2">
