@@ -43,6 +43,21 @@ Features:
 
 __version__ = "2.19.2"
 
+# systemd runs this file directly (`python3 llmproxy.py`), so it executes as
+# __main__ -- but rbac.py needs a stable `import llmproxy` to reach this
+# module's helpers/state without importing itself into app routes directly.
+# Without this line, `import llmproxy` from rbac.py wouldn't find __main__
+# under that name and would instead re-execute this entire file a second
+# time as a fresh "llmproxy" module, which crashes: that second execution's
+# own `import rbac` hits rbac.py while it's still mid-import (the first
+# import triggered this one), so `rbac.router` doesn't exist yet.
+# Registering self under both names up front means every `import llmproxy`
+# -- from rbac.py or anywhere else -- resolves to this exact running
+# module, no re-execution, no circular-import crash. (In tests, llmproxy.py
+# is imported as "llmproxy" already, so this is a no-op there.)
+import sys
+sys.modules.setdefault("llmproxy", sys.modules[__name__])
+
 import asyncio
 import datetime
 import json
