@@ -13,11 +13,11 @@ routes:
 
   - if_complexity_below: 0.15
     model_pattern: "qwen3:32b"
-    route_to: "qwen3:8b"
+    route_to: "qwen3:4b"
 
   - if_complexity_below: 0.15
     model_pattern: "qwen3:14b"
-    route_to: "qwen3:8b"
+    route_to: "qwen3:4b"
 
   # gpuhost ist aktuell Single-GPU (RTX 3080, 12GB) - keine target_gpu-Pins mehr
   # aktiv. Falls wieder Multi-GPU-Hardware verfuegbar ist, koennen Beispiele

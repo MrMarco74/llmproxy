@@ -8,6 +8,17 @@
 
 <div class="grid grid-cols-1 gap-4 mb-4 max-w-4xl">
 
+  <div class="card relative pl-10 border-l-4 border-l-[#f38ba8]">
+    <div class="absolute left-[-11px] top-4 w-5 h-5 rounded-full bg-[#f38ba8] border-4 border-[#1e1e2e]"></div>
+    <div class="flex justify-between items-center mb-2">
+      <h2 class="font-bold text-[#f38ba8] text-lg">v2.19.1 &mdash; Bugfix: Auto-Router leitete auf gel&ouml;schtes Modell um</h2>
+      <span class="text-sm text-[#7f849c]">17. August 2026</span>
+    </div>
+    <ul class="list-disc pl-5 space-y-2 text-[#cdd6f4] text-sm">
+      <li><strong>Bugfix Auto-Router (<code>config/routing.yaml</code>):</strong> Die Low-Complexity-Routen f&uuml;r <code>qwen3:32b</code> und <code>qwen3:14b</code> leiteten weiterhin auf <code>qwen3:8b</code> um &mdash; ein Modell, das seit dem Roster-Upgrade auf <code>qwen3:14b</code> nicht mehr in Ollama installiert ist. Jede Anfrage mit niedrigem Complexity-Score (u.a. Warmups und viele Benchmark-Prompts) landete dadurch still in einem 404 (<code>model 'qwen3:8b' not found</code>), obwohl das angefragte Modell selbst existierte. Beide Routen zeigen jetzt auf <code>qwen3:4b</code>, das kleinste aktuell installierte qwen3-Modell.</li>
+    </ul>
+  </div>
+
   <div class="card relative pl-10 border-l-4 border-l-[#89dceb]">
     <div class="absolute left-[-11px] top-4 w-5 h-5 rounded-full bg-[#89dceb] border-4 border-[#1e1e2e]"></div>
     <div class="flex justify-between items-center mb-2">
