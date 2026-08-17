@@ -5,6 +5,7 @@ that gate every /admin/* and chargeback endpoint.
 import bcrypt
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from starlette.requests import Request
 
 
@@ -31,7 +32,18 @@ def _make_api_key(llmproxy, role: str, key_id: str = "kc_test", secret: str = "s
 def _clean_api_keys(llmproxy_module):
     yield
     llmproxy_module._db().execute("DELETE FROM api_keys")
+    llmproxy_module._db().execute("DELETE FROM users")
     llmproxy_module._db().commit()
+
+
+@pytest.fixture
+def client(llmproxy_module):
+    return TestClient(llmproxy_module.app)
+
+
+@pytest.fixture
+def admin_headers(llmproxy_module):
+    return {"X-Admin-Token": llmproxy_module._ADMIN_TOKEN}
 
 
 @pytest.mark.parametrize("role", ["admin", "finance", "automation"])
@@ -121,3 +133,88 @@ def test_no_credentials_rejected(llmproxy_module):
     with pytest.raises(HTTPException) as exc:
         llmproxy_module._check_admin(req)
     assert exc.value.status_code == 403
+
+
+# ── HTTP-level coverage for the /admin/users, /admin/api_keys, and related
+# routes (rbac.py + the maintenance/guardrails admin endpoints in
+# llmproxy.py) -- the tests above only exercise the auth *helpers*, never
+# dispatch an actual request, so none of them would catch a route wired to
+# the wrong path, shadowed by the catch-all passthrough, or missing auth.
+
+def test_admin_users_and_api_keys_reject_without_credentials(client):
+    assert client.get("/admin/users").status_code == 403
+    assert client.post("/admin/users", json={}).status_code == 403
+    assert client.get("/admin/api_keys").status_code == 403
+    assert client.post("/admin/api_keys", json={}).status_code == 403
+    assert client.post("/admin/audit/run", json={}).status_code == 403
+    assert client.get("/admin/bans").status_code == 403
+    assert client.post("/admin/unban", params={"token_name": "x"}).status_code == 403
+
+
+def test_user_crud_round_trip(client, admin_headers):
+    r = client.post("/admin/users", json={"username": "alice", "password": "pw123456", "role": "viewer"},
+                     headers=admin_headers)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"ok": True, "username": "alice", "role": "viewer"}
+
+    r = client.get("/admin/users", headers=admin_headers)
+    assert r.status_code == 200
+    assert any(u["username"] == "alice" and u["role"] == "viewer" for u in r.json()["users"])
+
+    r = client.post("/admin/users/alice", json={"role": "finance"}, headers=admin_headers)
+    assert r.status_code == 200, r.text
+
+    r = client.post("/admin/auth/verify", json={"username": "alice", "password": "pw123456"})
+    assert r.status_code == 200
+    assert r.json() == {"ok": True, "role": "finance"}
+
+    r = client.delete("/admin/users/alice", headers=admin_headers)
+    assert r.status_code == 200, r.text
+    # soft-delete: disabled, so login now fails
+    r = client.post("/admin/auth/verify", json={"username": "alice", "password": "pw123456"})
+    assert r.json() == {"ok": False}
+
+
+def test_create_user_rejects_unknown_role(client, admin_headers):
+    r = client.post("/admin/users", json={"username": "bob", "password": "pw123456", "role": "superadmin"},
+                     headers=admin_headers)
+    assert r.status_code == 400
+
+
+def test_api_key_crud_round_trip(client, admin_headers):
+    r = client.post("/admin/api_keys",
+                     json={"owner_type": "service", "owner_name": "test-service", "role": "automation"},
+                     headers=admin_headers)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is True
+    key_id = body["key_id"]
+    assert "." in body["bearer"]
+
+    r = client.get("/admin/api_keys", headers=admin_headers)
+    assert r.status_code == 200
+    assert any(k["key_id"] == key_id for k in r.json()["api_keys"])
+
+    r = client.delete(f"/admin/api_keys/{key_id}", headers=admin_headers)
+    assert r.status_code == 200, r.text
+
+    # revoked key must no longer authenticate
+    bearer = body["bearer"]
+    r2 = client.get("/admin/api_keys", headers={"Authorization": f"Bearer {bearer}"})
+    assert r2.status_code == 403
+
+
+def test_audit_run_reachable_with_admin_credentials(client, admin_headers):
+    r = client.post("/admin/audit/run", json={}, headers=admin_headers)
+    assert r.status_code == 200
+    # Logging/audit may be disabled in the test config -- either shape is a
+    # valid "reached the handler" result, unlike the 403/404 we're guarding
+    # against.
+    assert "ok" in r.json()
+
+
+def test_bans_and_unban_reachable_with_admin_credentials(client, admin_headers):
+    r = client.get("/admin/bans", headers=admin_headers)
+    assert r.status_code == 200
+    r = client.post("/admin/unban", params={"token_name": "no-such-client"}, headers=admin_headers)
+    assert r.status_code == 200

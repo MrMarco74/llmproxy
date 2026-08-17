@@ -718,10 +718,12 @@ def _parse_frontier_models(raw_json: dict) -> list[dict]:
             c = m["pricing"].get("completion")
             try:
                 cost_p = f"${float(p)*1000000:.2f}/1M" if p else "N/A"
-            except: pass
+            except (ValueError, TypeError):
+                pass
             try:
                 cost_c = f"${float(c)*1000000:.2f}/1M" if c else "N/A"
-            except: pass
+            except (ValueError, TypeError):
+                pass
         result.append({
             "id": m.get("id"),
             "name": m.get("name") or m.get("id"),
