@@ -41,7 +41,7 @@ Features:
     round-robin)
 """
 
-__version__ = "2.19.1"
+__version__ = "2.19.2"
 
 import asyncio
 import datetime
@@ -1179,9 +1179,15 @@ def _predict_duration(model: str, complexity: float) -> float | None:
     return round(est_tokens / baseline, 1)
 
 
-def _apply_router(model: str, complexity: float) -> tuple[str, str | None, int | None]:
-    """Returns (target_model, original_model_if_routed, target_gpu)."""
-    if not _routing_cfg.get("enabled", True):
+def _apply_router(model: str, complexity: float, bypass: bool = False) -> tuple[str, str | None, int | None]:
+    """Returns (target_model, original_model_if_routed, target_gpu).
+
+    `bypass` is set per-client via clients.yaml's `bypass_router: true` --
+    for clients like benchmark tools that need to hit the exact model they
+    asked for, not whatever the complexity-based auto-router would silently
+    substitute it with.
+    """
+    if bypass or not _routing_cfg.get("enabled", True):
         return model, None, None
     for rule in _routing_cfg.get("routes", []):
         threshold = rule.get("if_complexity_below", 0)
@@ -1609,11 +1615,11 @@ async def proxy_native(request: Request):
     is_frontier = _get_frontier_target(model) is not None
     _guard_budget_sync(token_name, is_frontier)
 
-    model, _, target_gpu = _apply_router(model, cx_score)
+    client_cfg = _get_client_config(token_name)
+    model, _, target_gpu = _apply_router(model, cx_score, bypass=client_cfg.get("bypass_router", False))
     upstream_url = _select_upstream(model, target_gpu)
     upstream_idx = 1 if upstream_url == OLLAMA_UPSTREAM_1 else 0
 
-    client_cfg = _get_client_config(token_name)
     if not _is_model_in_list(model, client_cfg.get("models", "*")):
         raise HTTPException(status_code=403, detail={"error": f"model {model} not allowed for client {client_ip}"})
 
@@ -2380,7 +2386,7 @@ async def proxy_openai(request: Request):
         _guard_budget_sync(token_name, is_frontier=False)
 
     # Auto-router
-    routed_model, routed_from, target_gpu = _apply_router(model, cx_score)
+    routed_model, routed_from, target_gpu = _apply_router(model, cx_score, bypass=client_cfg.get("bypass_router", False))
     if routed_from:
         body["model"] = routed_model
         model = routed_model
@@ -2608,7 +2614,7 @@ async def proxy_embeddings(request: Request):
     t0        = time.monotonic()
     _rid      = _req_start(model, client_ip, token_name, path)
     
-    routed_model, _, target_gpu = _apply_router(model, 0.1)
+    routed_model, _, target_gpu = _apply_router(model, 0.1, bypass=client_cfg.get("bypass_router", False))
     if routed_model != model:
         body["model"] = routed_model
         model = routed_model

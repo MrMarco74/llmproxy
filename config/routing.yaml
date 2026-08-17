@@ -6,6 +6,11 @@
 # route_to:      Ziel-Modell
 # target_gpu:    Optional. Index der Ziel-GPU (0, 1, ...) — an die eigene Hardware anpassen.
 #                Wenn die Ziel-GPU ausgelastet ist, wird dynamisch gewechselt, falls möglich.
+#
+# Clients, die exakt das angefragte Modell brauchen (z.B. Benchmark-Tools),
+# koennen den Router per `bypass_router: true` im eigenen Eintrag in
+# clients.yaml komplett umgehen -- sonst wird ein Benchmark-Ergebnis für
+# Modell X unbemerkt zum Ergebnis eines anderen, kleineren Modells.
 
 enabled: true
 

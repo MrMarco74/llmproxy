@@ -8,6 +8,17 @@
 
 <div class="grid grid-cols-1 gap-4 mb-4 max-w-4xl">
 
+  <div class="card relative pl-10 border-l-4 border-l-[#fab387]">
+    <div class="absolute left-[-11px] top-4 w-5 h-5 rounded-full bg-[#fab387] border-4 border-[#1e1e2e]"></div>
+    <div class="flex justify-between items-center mb-2">
+      <h2 class="font-bold text-[#fab387] text-lg">v2.19.2 &mdash; Per-Client Auto-Router-Bypass</h2>
+      <span class="text-sm text-[#7f849c]">17. August 2026</span>
+    </div>
+    <ul class="list-disc pl-5 space-y-2 text-[#cdd6f4] text-sm">
+      <li><strong>Neues Client-Flag <code>bypass_router</code>:</strong> Ein Client-Eintrag in <code>clients.yaml</code> kann jetzt <code>bypass_router: true</code> setzen, um den Complexity-basierten Auto-Router (<code>config/routing.yaml</code>) komplett zu umgehen &mdash; f&uuml;r Clients wie Benchmark-Tools, die zwingend genau das angefragte Modell brauchen und nicht wollen, dass ein trivialer Prompt (z.B. ein Warmup) stillschweigend auf ein anderes, kleineres Modell umgeleitet wird. Betrifft alle drei Router-Aufrufstellen (<code>/v1/chat/completions</code>, <code>/api/chat</code>+<code>/api/generate</code>, <code>/v1/embeddings</code>+<code>/api/embeddings</code>). Standardm&auml;&szlig;ig aus (bisheriges Verhalten unver&auml;ndert); neu aktiviert f&uuml;r <code>llmbenchy</code>.</li>
+    </ul>
+  </div>
+
   <div class="card relative pl-10 border-l-4 border-l-[#f38ba8]">
     <div class="absolute left-[-11px] top-4 w-5 h-5 rounded-full bg-[#f38ba8] border-4 border-[#1e1e2e]"></div>
     <div class="flex justify-between items-center mb-2">

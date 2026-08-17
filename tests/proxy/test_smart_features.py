@@ -141,6 +141,15 @@ def test_apply_router_returns_target_gpu(llmproxy_module, routing_cfg):
     assert gpu == 1
 
 
+def test_apply_router_bypass_skips_matching_route(llmproxy_module, routing_cfg):
+    llmproxy_module._routing_cfg = {"enabled": True, "routes": [
+        {"if_complexity_below": 1.0, "model_pattern": "*", "route_to": "small-model"}
+    ]}
+    target, original, gpu = llmproxy_module._apply_router("big-model", 0.1, bypass=True)
+    assert target == "big-model"
+    assert original is None
+
+
 # ── _check_tps_anomaly ───────────────────────────────────────────────────
 
 def test_tps_anomaly_short_completion_ignored(llmproxy_module, baselines):
