@@ -41,7 +41,7 @@ Features:
     round-robin)
 """
 
-__version__ = "2.19.2"
+__version__ = "2.20.0"
 
 # systemd runs this file directly (`python3 llmproxy.py`), so it executes as
 # __main__ -- but rbac.py needs a stable `import llmproxy` to reach this

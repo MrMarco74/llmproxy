@@ -8,6 +8,21 @@
 
 <div class="grid grid-cols-1 gap-4 mb-4 max-w-4xl">
 
+  <div class="card relative pl-10 border-l-4 border-l-[#cba6f7]">
+    <div class="absolute left-[-11px] top-4 w-5 h-5 rounded-full bg-[#cba6f7] border-4 border-[#1e1e2e]"></div>
+    <div class="flex justify-between items-center mb-2">
+      <h2 class="font-bold text-[#cba6f7] text-lg">v2.20.0 &mdash; Thinking-Traces im Log &amp; erweiterte Log-Suche</h2>
+      <span class="text-sm text-[#7f849c]">19. August 2026</span>
+    </div>
+    <ul class="list-disc pl-5 space-y-2 text-[#cdd6f4] text-sm">
+      <li><strong>Thinking/Reasoning wird jetzt geloggt:</strong> Neue Spalte <code>thinking_text</code> in der Requests-Tabelle &mdash; bisher wurden interne Denkphasen (Ollama <code>message.thinking</code> bei <code>think: true</code>, Anthropic Extended-Thinking-Content-Blocks, <code>reasoning_content</code> OpenAI-kompatibler Reasoning-Provider) an jeder Extraktionsstelle stillschweigend verworfen. Erfasst jetzt auf allen Pfaden (Ollama nativ, OpenAI-kompatibel, Anthropic-Passthrough, OpenAI-kompatibler Frontier-Pfad), jeweils f&uuml;r Streaming und Non-Streaming.</li>
+      <li><strong>Ollama-Thinking jetzt auch &uuml;ber den OpenAI-kompatiblen Pfad anforderbar:</strong> <code>/v1/chat/completions</code> reicht <code>think</code> (oder gemapptes <code>reasoning_effort</code>) an Ollama durch und gibt die Antwort als <code>reasoning_content</code> zur&uuml;ck &mdash; vorher wurde dort gar nicht erst danach gefragt.</li>
+      <li><strong>Log-Dashboard:</strong> 🧠-Badge markiert Eintr&auml;ge mit Thinking-Trace direkt in der &Uuml;bersicht, aufklappbares Detail-Panel zeigt den Trace separat an.</li>
+      <li><strong>Erweiterte Suche/Filter:</strong> Suchfeld im Request-Log durchsucht jetzt wahlweise Prompt, Response, Thinking oder alle drei Felder (<code>search_scope</code>), plus neuer "Nur mit Thinking"-Filter &mdash; erster Schritt Richtung besserer Auswertbarkeit der wachsenden Logdatenmenge, unabh&auml;ngig vom noch ausstehenden Splunk-Rollout.</li>
+      <li><strong>Retention:</strong> <code>thinking_text</code> respektiert das globale <code>logging.enabled</code>-Flag und wird vom <code>/maintenance/strip-prompts</code>-Job wie <code>prompt_text</code>/<code>response_text</code> mitbereinigt.</li>
+    </ul>
+  </div>
+
   <div class="card relative pl-10 border-l-4 border-l-[#fab387]">
     <div class="absolute left-[-11px] top-4 w-5 h-5 rounded-full bg-[#fab387] border-4 border-[#1e1e2e]"></div>
     <div class="flex justify-between items-center mb-2">
