@@ -137,6 +137,28 @@ def test_openai_to_native_chat_applies_num_ctx_override(llmproxy_module):
     assert native["options"]["num_ctx"] == llmproxy_module.MODEL_NUM_CTX_OVERRIDES[override_model]
 
 
+def test_openai_to_native_chat_think_passthrough(llmproxy_module):
+    body = {"model": "m", "messages": [], "think": True}
+    native = llmproxy_module._openai_to_native_chat(body)
+    assert native["think"] is True
+
+
+def test_openai_to_native_chat_reasoning_effort_maps_to_think(llmproxy_module):
+    body = {"model": "m", "messages": [], "reasoning_effort": "high"}
+    native = llmproxy_module._openai_to_native_chat(body)
+    assert native["think"] is True
+
+    body_none = {"model": "m", "messages": [], "reasoning_effort": "none"}
+    native_none = llmproxy_module._openai_to_native_chat(body_none)
+    assert native_none["think"] is False
+
+
+def test_openai_to_native_chat_no_think_by_default(llmproxy_module):
+    body = {"model": "m", "messages": []}
+    native = llmproxy_module._openai_to_native_chat(body)
+    assert "think" not in native
+
+
 # ── _repair_json_arguments ────────────────────────────────────────────────
 
 def test_repair_json_arguments_valid_json_unchanged(llmproxy_module):
@@ -173,6 +195,26 @@ def test_native_to_openai_streaming_chunk(llmproxy_module):
     assert out["object"] == "chat.completion.chunk"
     assert out["choices"][0]["delta"]["content"] == "partial"
     assert out["choices"][0]["finish_reason"] is None
+
+
+def test_native_to_openai_non_streaming_carries_thinking(llmproxy_module):
+    data = {"message": {"content": "42.", "thinking": "Let me consider..."}, "done": True,
+            "prompt_eval_count": 10, "eval_count": 5}
+    out = llmproxy_module._native_to_openai(data, "qwen3:8b")
+    assert out["choices"][0]["message"]["reasoning_content"] == "Let me consider..."
+
+
+def test_native_to_openai_streaming_carries_thinking(llmproxy_module):
+    data = {"message": {"content": "", "thinking": "Hmm"}, "done": False}
+    out = llmproxy_module._native_to_openai(data, "qwen3:8b", stream=True)
+    assert out["choices"][0]["delta"]["reasoning_content"] == "Hmm"
+
+
+def test_native_to_openai_no_thinking_key_when_absent(llmproxy_module):
+    data = {"message": {"content": "hi"}, "done": True,
+            "prompt_eval_count": 1, "eval_count": 1}
+    out = llmproxy_module._native_to_openai(data, "qwen3:8b")
+    assert "reasoning_content" not in out["choices"][0]["message"]
 
 
 def test_native_to_openai_tool_calls_get_repaired_and_wrapped(llmproxy_module):

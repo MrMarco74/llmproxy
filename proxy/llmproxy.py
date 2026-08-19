@@ -643,7 +643,7 @@ def _db_init():
             updated_at      TEXT
         );
     """)
-    for col_def in ["hostname TEXT", "prompt_text TEXT", "response_text TEXT", "is_frontier INTEGER DEFAULT 0", "token_name TEXT"]:
+    for col_def in ["hostname TEXT", "prompt_text TEXT", "response_text TEXT", "is_frontier INTEGER DEFAULT 0", "token_name TEXT", "thinking_text TEXT"]:
         try:
             con.execute(f"ALTER TABLE requests ADD COLUMN {col_def}")
         except Exception:
@@ -706,7 +706,7 @@ def _db_insert_request(**kw):
         kw["user"] = meta.get("user", "")
     if not _logging_cfg.get("enabled", True):
         # Performance-/Token-Metriken immer loggen; Prompt/Response-Text nur bei aktivem Logging
-        for key in ("prompt_text", "response_text"):
+        for key in ("prompt_text", "response_text", "thinking_text"):
             kw.pop(key, None)
     now = datetime.datetime.now()
     kw.setdefault("ts",   now.isoformat(timespec="seconds"))
@@ -1708,13 +1708,15 @@ async def proxy_native(request: Request):
             ct   = data.get("eval_count", 0)
             tps  = round(ct / duration_s, 1) if duration_s > 0 and ct > 0 else None
             resp_text = (data.get("response") or data.get("message", {}).get("content") or "")[:2000]
+            thinking_text = (data.get("thinking") or data.get("message", {}).get("thinking") or "")[:2000]
             _db_insert_request(model=model, prompt_tokens=pt, completion_tokens=ct,
                                total_tokens=pt+ct, duration_s=round(duration_s,3),
                                tokens_per_second=tps, client_ip=client_ip, token_name=token_name, user_agent=ua,
                                endpoint=path, stream=0, num_ctx=num_ctx,
                                complexity_score=cx_score, predicted_duration_s=pred_dur,
                                status_code=resp.status_code, is_frontier=int(is_frontier),
-                               hostname=hostname, prompt_text=prompt_text, response_text=resp_text)
+                               hostname=hostname, prompt_text=prompt_text, response_text=resp_text,
+                               thinking_text=thinking_text)
             _add_budget_usage(token_name, pt+ct, is_frontier=is_frontier, model=model,
                                prompt_tokens=pt, completion_tokens=ct)
             await _check_budget_warnings(token_name, is_frontier=is_frontier)
@@ -1732,6 +1734,7 @@ async def proxy_native(request: Request):
         pt = ct = 0
         ttft_s = None
         resp_parts = []
+        thinking_parts = []
         try:
             async with _client.stream("POST", f"{upstream_url}{path}", json=body) as upstream_conn:
                 async for chunk in upstream_conn.aiter_bytes():
@@ -1749,6 +1752,9 @@ async def proxy_native(request: Request):
                             content = d.get("response") or d.get("message", {}).get("content") or ""
                             if content:
                                 resp_parts.append(content)
+                            thinking = d.get("thinking") or d.get("message", {}).get("thinking") or ""
+                            if thinking:
+                                thinking_parts.append(thinking)
                         except (json.JSONDecodeError, ValueError):
                             pass
         except Exception as e:
@@ -1772,12 +1778,14 @@ async def proxy_native(request: Request):
         duration_s = time.monotonic() - t0
         tps = round(ct / duration_s, 1) if duration_s > 0 and ct > 0 else None
         resp_text = "".join(resp_parts)[:2000]
+        thinking_text = "".join(thinking_parts)[:2000]
         _db_insert_request(model=model, prompt_tokens=pt, completion_tokens=ct,
                            total_tokens=pt+ct, duration_s=round(duration_s,3),
                            tokens_per_second=tps, ttft_s=round(ttft_s,3) if ttft_s else None,
                            client_ip=client_ip, token_name=token_name, user_agent=ua, endpoint=path, stream=1,
                            num_ctx=num_ctx, complexity_score=cx_score, predicted_duration_s=pred_dur,
-                           hostname=hostname, prompt_text=prompt_text, response_text=resp_text, is_frontier=int(is_frontier))
+                           hostname=hostname, prompt_text=prompt_text, response_text=resp_text,
+                           thinking_text=thinking_text, is_frontier=int(is_frontier))
         _add_budget_usage(token_name, pt+ct, is_frontier=is_frontier, model=model,
                            prompt_tokens=pt, completion_tokens=ct)
         await _check_budget_warnings(token_name, is_frontier=is_frontier)
@@ -1869,6 +1877,10 @@ def _openai_to_native_chat(body: dict) -> dict:
     }
     if body.get("tools"):
         native["tools"] = body["tools"]
+    if "think" in body:
+        native["think"] = body["think"]
+    elif "reasoning_effort" in body:
+        native["think"] = body["reasoning_effort"] not in (None, "none", False)
     opts = native["options"]
     if body.get("max_tokens", 0) and body["max_tokens"] > 0:
         opts.setdefault("num_predict", body["max_tokens"])
@@ -1907,6 +1919,7 @@ def _native_to_openai(data: dict, model: str, stream: bool = False,
                        req_id: str = "chatcmpl-proxy", req_ts: int = None) -> dict:
     msg  = data.get("message", {})
     text = msg.get("content", "")
+    thinking = msg.get("thinking", "")
     native_tcs = msg.get("tool_calls", [])
     finish = "tool_calls" if native_tcs else ("stop" if data.get("done") else None)
     ts = req_ts or int(time.time())
@@ -1930,6 +1943,8 @@ def _native_to_openai(data: dict, model: str, stream: bool = False,
         delta: dict = {}
         if text:
             delta["content"] = text
+        if thinking:
+            delta["reasoning_content"] = thinking
         if openai_tcs:
             delta["tool_calls"] = openai_tcs
         return {"id": req_id, "object": "chat.completion.chunk", "created": ts, "model": model,
@@ -1939,6 +1954,7 @@ def _native_to_openai(data: dict, model: str, stream: bool = False,
         "id": req_id, "object": "chat.completion", "created": ts, "model": model,
         "choices": [{"index": 0,
                      "message": {"role": "assistant", "content": text,
+                                 **({"reasoning_content": thinking} if thinking else {}),
                                  **({"tool_calls": openai_tcs} if openai_tcs else {})},
                      "finish_reason": finish or "stop"}],
         "usage": {"prompt_tokens": data.get("prompt_eval_count", 0),
@@ -2036,7 +2052,7 @@ async def _proxy_frontier_openai(request, body, model, stream, client_ip, ua, cx
     t0 = time.monotonic()
     _rid = _req_start(model, client_ip, token_name, "/v1/chat/completions (frontier)")
     
-    def _log(pt, ct, dur, status=200, ttft=None, ntc=0, resp_text=""):
+    def _log(pt, ct, dur, status=200, ttft=None, ntc=0, resp_text="", thinking_text=""):
         tps = round(ct / dur, 1) if dur > 0 and ct > 0 else None
         _db_insert_request(
             model=model, prompt_tokens=pt, completion_tokens=ct, total_tokens=pt+ct,
@@ -2046,6 +2062,7 @@ async def _proxy_frontier_openai(request, body, model, stream, client_ip, ua, cx
             num_tool_calls=ntc, num_ctx=None, status_code=status,
             complexity_score=cx_score, predicted_duration_s=pred_dur,
             routed_from=None, hostname=hostname, prompt_text=prompt_text, response_text=resp_text[:2000],
+            thinking_text=thinking_text[:2000],
             is_frontier=1
         )
         _add_budget_usage(token_name, pt+ct, is_frontier=True, model=model,
@@ -2071,13 +2088,15 @@ async def _proxy_frontier_openai(request, body, model, stream, client_ip, ua, cx
         pt = usage.get("prompt_tokens", 0)
         ct = usage.get("completion_tokens", 0)
         resp_text = ""
+        thinking_text = ""
         ntc = 0
         choices = data.get("choices", [])
         if choices:
             msg = choices[0].get("message", {})
             resp_text = msg.get("content", "")
+            thinking_text = msg.get("reasoning_content", "") or msg.get("reasoning", "")
             ntc = len(msg.get("tool_calls", []))
-        _log(pt, ct, dur, status=200, ntc=ntc, resp_text=resp_text)
+        _log(pt, ct, dur, status=200, ntc=ntc, resp_text=resp_text, thinking_text=thinking_text)
         await _check_budget_warnings(token_name, is_frontier=True)
         return Response(content=resp.content, media_type="application/json", status_code=resp.status_code)
         
@@ -2088,6 +2107,7 @@ async def _proxy_frontier_openai(request, body, model, stream, client_ip, ua, cx
     async def sse():
         nonlocal pt_acc, ct_acc, ntc_acc, ttft_s
         content_acc = []
+        thinking_acc = []
         try:
             async with _client.stream("POST", endpoint, json=body, headers=headers) as upstream:
                 async for line in upstream.aiter_lines():
@@ -2108,6 +2128,9 @@ async def _proxy_frontier_openai(request, body, model, stream, client_ip, ua, cx
                                 if "content" in delta and delta["content"]:
                                     content_acc.append(delta["content"])
                                     ct_acc += 1
+                                thinking_delta = delta.get("reasoning_content") or delta.get("reasoning")
+                                if thinking_delta:
+                                    thinking_acc.append(thinking_delta)
                                 if "tool_calls" in delta and delta["tool_calls"]:
                                     ntc_acc += len(delta["tool_calls"])
                             usage = d.get("usage")
@@ -2123,7 +2146,8 @@ async def _proxy_frontier_openai(request, body, model, stream, client_ip, ua, cx
             _req_end(_rid)
         dur = time.monotonic() - t0
         resp_text = "".join(content_acc)
-        _log(pt_acc, ct_acc, dur, ttft=ttft_s, ntc=ntc_acc, resp_text=resp_text)
+        thinking_text = "".join(thinking_acc)
+        _log(pt_acc, ct_acc, dur, ttft=ttft_s, ntc=ntc_acc, resp_text=resp_text, thinking_text=thinking_text)
         await _check_budget_warnings(token_name, is_frontier=True)
         
     return StreamingResponse(sse(), media_type="text/event-stream")
@@ -2182,7 +2206,7 @@ async def _proxy_frontier_anthropic(request, body, model, stream, client_ip, ua,
     t0 = time.monotonic()
     _rid = _req_start(model, client_ip, token_name, "/v1/messages (frontier)")
 
-    def _log(pt, ct, dur, status=200, ttft=None, ntc=0, resp_text=""):
+    def _log(pt, ct, dur, status=200, ttft=None, ntc=0, resp_text="", thinking_text=""):
         tps = round(ct / dur, 1) if dur > 0 and ct > 0 else None
         _db_insert_request(
             model=model, prompt_tokens=pt, completion_tokens=ct, total_tokens=pt+ct,
@@ -2192,6 +2216,7 @@ async def _proxy_frontier_anthropic(request, body, model, stream, client_ip, ua,
             num_tool_calls=ntc, num_ctx=None, status_code=status,
             complexity_score=cx_score, predicted_duration_s=pred_dur,
             routed_from=None, hostname=hostname, prompt_text=prompt_text, response_text=resp_text[:2000],
+            thinking_text=thinking_text[:2000],
             is_frontier=1
         )
         _add_budget_usage(token_name, pt+ct, is_frontier=True, model=model,
@@ -2217,8 +2242,9 @@ async def _proxy_frontier_anthropic(request, body, model, stream, client_ip, ua,
         pt = usage.get("input_tokens", 0)
         ct = usage.get("output_tokens", 0)
         resp_text = "".join(b.get("text", "") for b in data.get("content", []) if isinstance(b, dict) and b.get("type") == "text")
+        thinking_text = "".join(b.get("thinking", "") for b in data.get("content", []) if isinstance(b, dict) and b.get("type") == "thinking")
         ntc = sum(1 for b in data.get("content", []) if isinstance(b, dict) and b.get("type") == "tool_use")
-        _log(pt, ct, dur, status=200, ntc=ntc, resp_text=resp_text)
+        _log(pt, ct, dur, status=200, ntc=ntc, resp_text=resp_text, thinking_text=thinking_text)
         await _check_budget_warnings(token_name, is_frontier=True)
         return Response(content=resp.content, media_type="application/json", status_code=resp.status_code)
 
@@ -2228,6 +2254,7 @@ async def _proxy_frontier_anthropic(request, body, model, stream, client_ip, ua,
     async def sse():
         nonlocal pt_acc, ct_acc, ntc_acc, ttft_s
         content_acc = []
+        thinking_acc = []
         try:
             async with _client.stream("POST", endpoint, json=body, headers=headers) as upstream:
                 async for line in upstream.aiter_lines():
@@ -2254,6 +2281,8 @@ async def _proxy_frontier_anthropic(request, body, model, stream, client_ip, ua,
                             delta = d.get("delta", {})
                             if delta.get("type") == "text_delta":
                                 content_acc.append(delta.get("text", ""))
+                            elif delta.get("type") == "thinking_delta":
+                                thinking_acc.append(delta.get("thinking", ""))
                         elif etype == "message_delta":
                             usage = d.get("usage", {})
                             if "output_tokens" in usage:
@@ -2265,7 +2294,8 @@ async def _proxy_frontier_anthropic(request, body, model, stream, client_ip, ua,
             _req_end(_rid)
         dur = time.monotonic() - t0
         resp_text = "".join(content_acc)
-        _log(pt_acc, ct_acc, dur, ttft=ttft_s, ntc=ntc_acc, resp_text=resp_text)
+        thinking_text = "".join(thinking_acc)
+        _log(pt_acc, ct_acc, dur, ttft=ttft_s, ntc=ntc_acc, resp_text=resp_text, thinking_text=thinking_text)
         await _check_budget_warnings(token_name, is_frontier=True)
 
     return StreamingResponse(sse(), media_type="text/event-stream")
@@ -2467,7 +2497,7 @@ async def proxy_openai(request: Request):
     t0     = time.monotonic()
     _rid   = _req_start(model, client_ip, token_name, "/v1/chat/completions", upstream_idx)
 
-    def _log(pt, ct, dur, status=200, ttft=None, ntc=0, resp_text=""):
+    def _log(pt, ct, dur, status=200, ttft=None, ntc=0, resp_text="", thinking_text=""):
         tps = round(ct / dur, 1) if dur > 0 and ct > 0 else None
         _db_insert_request(
             model=model, prompt_tokens=pt, completion_tokens=ct, total_tokens=pt+ct,
@@ -2479,6 +2509,7 @@ async def proxy_openai(request: Request):
             complexity_score=cx_score, predicted_duration_s=pred_dur,
             routed_from=routed_from, is_frontier=0,
             hostname=hostname, prompt_text=prompt_text, response_text=resp_text[:2000],
+            thinking_text=thinking_text[:2000],
         )
         _add_budget_usage(token_name, pt+ct, is_frontier=False)
         return tps
@@ -2518,7 +2549,8 @@ async def proxy_openai(request: Request):
             pt    = data.get("prompt_eval_count", 0)
             ct    = data.get("eval_count", 0)
             resp_text = (data.get("message", {}).get("content") or "")
-            tps   = _log(pt, ct, duration_s, ntc=ntc, resp_text=resp_text)
+            thinking_text = (data.get("message", {}).get("thinking") or "")
+            tps   = _log(pt, ct, duration_s, ntc=ntc, resp_text=resp_text, thinking_text=thinking_text)
 
             if has_tools and ntc == 0:
                 _db_log_failure(model=model, client_ip=client_ip, token_name=token_name, endpoint="/v1/chat/completions",
@@ -2546,6 +2578,7 @@ async def proxy_openai(request: Request):
         first = True
         done_yielded = False
         content_acc = []
+        thinking_acc = []
         try:
             async with _client.stream("POST", f"{upstream_url}/api/chat", json=native_body) as upstream:
                 async for raw in upstream.aiter_lines():
@@ -2592,6 +2625,9 @@ async def proxy_openai(request: Request):
                     txt = delta.get("content", "")
                     if txt:
                         content_acc.append(txt)
+                    thinking_txt = delta.get("reasoning_content", "")
+                    if thinking_txt:
+                        thinking_acc.append(thinking_txt)
                     yield f"data: {json.dumps(chunk)}\n\n".encode()
                 yield b"data: [DONE]\n\n"
         except Exception as e:
@@ -2605,7 +2641,8 @@ async def proxy_openai(request: Request):
 
         dur = time.monotonic() - t0
         resp_text = "".join(content_acc)
-        tps = _log(pt_acc, ct_acc, dur, ttft=ttft_s, ntc=ntc_acc, resp_text=resp_text)
+        thinking_text = "".join(thinking_acc)
+        tps = _log(pt_acc, ct_acc, dur, ttft=ttft_s, ntc=ntc_acc, resp_text=resp_text, thinking_text=thinking_text)
         if has_tools and ntc_acc == 0:
             _db_log_failure(model=model, client_ip=client_ip, token_name=token_name, endpoint="/v1/chat/completions",
                             status_code=200, failure_reason="tool_ignored",
@@ -3245,7 +3282,8 @@ async def simulate_guardrails_batch(request: Request):
 @app.get("/admin/log")
 async def get_log_filtered(request: Request, token_name: str = "", model: str = "",
                            date_from: str = "", date_to: str = "", status: str = "",
-                           search: str = "", is_frontier: str = "",
+                           search: str = "", search_scope: str = "prompt", is_frontier: str = "",
+                           has_thinking: str = "",
                            limit: int = 50, offset: int = 0):
     _check_automation(request)
     limit = max(1, min(limit, 500))
@@ -3268,12 +3306,21 @@ async def get_log_filtered(request: Request, token_name: str = "", model: str = 
     elif status == "error":
         where_parts.append("status_code != 200 AND status_code IS NOT NULL")
     if search:
-        where_parts.append("prompt_text LIKE ?")
-        params.append(f"%{search}%")
+        # search_scope: "prompt" (default, back-compat), "response", "thinking", or "all"
+        scope_cols = {
+            "prompt": ["prompt_text"],
+            "response": ["response_text"],
+            "thinking": ["thinking_text"],
+            "all": ["prompt_text", "response_text", "thinking_text"],
+        }.get(search_scope, ["prompt_text"])
+        where_parts.append("(" + " OR ".join(f"{c} LIKE ?" for c in scope_cols) + ")")
+        params.extend([f"%{search}%"] * len(scope_cols))
     if is_frontier == "1":
         where_parts.append("is_frontier = 1")
     elif is_frontier == "0":
         where_parts.append("(is_frontier = 0 OR is_frontier IS NULL)")
+    if has_thinking == "1":
+        where_parts.append("(thinking_text IS NOT NULL AND thinking_text != '')")
     where_sql = ("WHERE " + " AND ".join(where_parts)) if where_parts else ""
     count_cur = _db().execute(f"SELECT COUNT(*) FROM requests {where_sql}", params)
     total = count_cur.fetchone()[0]
@@ -3281,14 +3328,14 @@ async def get_log_filtered(request: Request, token_name: str = "", model: str = 
         f"SELECT id, ts, date, token_name, client_ip, hostname, model, "
         f"prompt_tokens, completion_tokens, total_tokens, tokens_per_second, "
         f"duration_s, ttft_s, status_code, is_frontier, stream, "
-        f"complexity_score, prompt_text, response_text "
+        f"complexity_score, prompt_text, response_text, thinking_text "
         f"FROM requests {where_sql} ORDER BY id DESC LIMIT ? OFFSET ?",
         params + [limit, offset]
     )
     cols = ["id","ts","date","token_name","client_ip","hostname","model",
             "prompt_tokens","completion_tokens","total_tokens","tokens_per_second",
             "duration_s","ttft_s","status_code","is_frontier","stream",
-            "complexity_score","prompt_text","response_text"]
+            "complexity_score","prompt_text","response_text","thinking_text"]
     rows = [dict(zip(cols, r)) for r in cur.fetchall()]
     return {"total": total, "rows": rows}
 
@@ -3843,8 +3890,8 @@ async def maintenance_strip_prompts(request: Request, older_than_days: int = 7):
     try:
         db = _db()
         cur = db.execute(
-            "UPDATE requests SET prompt_text=NULL, response_text=NULL "
-            "WHERE date < ? AND (prompt_text IS NOT NULL OR response_text IS NOT NULL)",
+            "UPDATE requests SET prompt_text=NULL, response_text=NULL, thinking_text=NULL "
+            "WHERE date < ? AND (prompt_text IS NOT NULL OR response_text IS NOT NULL OR thinking_text IS NOT NULL)",
             [cutoff]
         )
         db.commit()

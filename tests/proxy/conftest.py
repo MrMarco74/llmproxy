@@ -61,7 +61,7 @@ def _init_db(db_path: Path):
             prompt_tokens INTEGER DEFAULT 0, completion_tokens INTEGER DEFAULT 0,
             total_tokens INTEGER DEFAULT 0, token_name TEXT, client_ip TEXT,
             status_code INTEGER DEFAULT 200, is_frontier INTEGER DEFAULT 0,
-            prompt_text TEXT, response_text TEXT, endpoint TEXT,
+            prompt_text TEXT, response_text TEXT, thinking_text TEXT, endpoint TEXT,
             duration_s REAL, gaming_blocked INTEGER DEFAULT 0,
             tokens_per_second REAL, ttft_s REAL, user_agent TEXT,
             stream INTEGER DEFAULT 0, num_messages INTEGER DEFAULT 0,

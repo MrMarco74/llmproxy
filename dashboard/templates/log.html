@@ -46,8 +46,22 @@
       </select>
     </div>
     <div class="flex-grow">
-      <label class="block text-xs text-[#7f849c] mb-1">Prompt-Suche</label>
-      <input type="text" id="filter_search" placeholder="Suchbegriff..." class="bg-[#181825] border border-[#313244] rounded px-2 py-1 text-sm text-[#cdd6f4] w-full">
+      <label class="block text-xs text-[#7f849c] mb-1">Suche</label>
+      <div class="flex gap-1">
+        <select id="filter_search_scope" class="bg-[#181825] border border-[#313244] rounded px-1 py-1 text-sm text-[#cdd6f4]">
+          <option value="prompt">Prompt</option>
+          <option value="response">Response</option>
+          <option value="thinking">Thinking</option>
+          <option value="all">Alle Felder</option>
+        </select>
+        <input type="text" id="filter_search" placeholder="Suchbegriff..." class="bg-[#181825] border border-[#313244] rounded px-2 py-1 text-sm text-[#cdd6f4] w-full">
+      </div>
+    </div>
+    <div>
+      <label class="block text-xs text-[#7f849c] mb-1">&nbsp;</label>
+      <label class="flex items-center gap-1 text-sm text-[#cdd6f4] px-2 py-1 whitespace-nowrap">
+        <input type="checkbox" id="filter_has_thinking" class="accent-[#cba6f7]"> 🧠 Nur mit Thinking
+      </label>
     </div>
     <div class="flex gap-2">
       <button onclick="applyFilters()" class="bg-[#89b4fa] text-[#1e1e2e] px-4 py-1 rounded text-sm font-semibold hover:bg-[#b4befe]">Filtern</button>
@@ -183,7 +197,9 @@ async function loadData() {
     model: document.getElementById('filter_model').value,
     status: document.getElementById('filter_status').value,
     search: document.getElementById('filter_search').value,
-    is_frontier: document.getElementById('filter_frontier').value
+    search_scope: document.getElementById('filter_search_scope').value,
+    is_frontier: document.getElementById('filter_frontier').value,
+    has_thinking: document.getElementById('filter_has_thinking').checked ? '1' : ''
   });
   
   try {
@@ -225,7 +241,8 @@ function renderTable(rows) {
     const clientHtml = `<span class="text-[#89b4fa] font-mono">${clientName}</span>${hostHtml}`;
     
     const frontierBadge = r.is_frontier ? `<span class="ml-2 text-[10px] bg-[#fab387] text-[#11111b] px-1 rounded font-bold">EXT</span>` : '';
-    const modelHtml = `<span class="text-[#a6e3a1]">${r.model || '—'}</span>${frontierBadge}`;
+    const thinkingBadge = r.thinking_text ? `<span class="ml-2 text-[10px] bg-[#cba6f7] text-[#11111b] px-1 rounded font-bold" title="Enthält Thinking-Trace">🧠 THINK</span>` : '';
+    const modelHtml = `<span class="text-[#a6e3a1]">${r.model || '—'}</span>${frontierBadge}${thinkingBadge}`;
     
     const tokenHtml = `<span class="text-[#cdd6f4]">${r.prompt_tokens||0}</span> <span class="text-[#7f849c]">/</span> <span class="text-[#cdd6f4]">${r.completion_tokens||0}</span><br><span class="text-[#7f849c] text-[10px]">Total: ${r.total_tokens||0}</span>`;
     
@@ -256,10 +273,17 @@ function renderTable(rows) {
     
     let pText = r.prompt_text ? r.prompt_text.replace(/</g, "&lt;").replace(/>/g, "&gt;") : "<i>Kein Prompt</i>";
     let rText = r.response_text ? r.response_text.replace(/</g, "&lt;").replace(/>/g, "&gt;") : "<i>Keine Response</i>";
-    
+    let tText = r.thinking_text ? r.thinking_text.replace(/</g, "&lt;").replace(/>/g, "&gt;") : "";
+
+    const thinkingBlock = tText ? `
+          <div>
+            <div class="text-[10px] uppercase font-bold text-[#cba6f7] mb-1">🧠 Thinking</div>
+            <div class="bg-[#181825] border border-[#cba6f7]/40 rounded p-2 text-xs text-[#cba6f7] max-h-48 overflow-y-auto whitespace-pre-wrap">${tText}</div>
+          </div>` : '';
+
     trDet.innerHTML = `
       <td colspan="8" class="p-4">
-        <div class="grid grid-cols-2 gap-4">
+        <div class="grid ${tText ? 'grid-cols-3' : 'grid-cols-2'} gap-4">
           <div>
             <div class="text-[10px] uppercase font-bold text-[#7f849c] mb-1">Prompt</div>
             <div class="bg-[#181825] border border-[#313244] rounded p-2 text-xs text-[#cdd6f4] max-h-48 overflow-y-auto whitespace-pre-wrap">${pText}</div>
@@ -267,7 +291,7 @@ function renderTable(rows) {
           <div>
             <div class="text-[10px] uppercase font-bold text-[#7f849c] mb-1">Response</div>
             <div class="bg-[#181825] border border-[#313244] rounded p-2 text-xs text-[#a6e3a1] max-h-48 overflow-y-auto whitespace-pre-wrap">${rText}</div>
-          </div>
+          </div>${thinkingBlock}
         </div>
       </td>
     `;
@@ -294,7 +318,9 @@ function resetFilters() {
   document.getElementById('filter_model').value = "";
   document.getElementById('filter_status').value = "";
   document.getElementById('filter_search').value = "";
+  document.getElementById('filter_search_scope').value = "prompt";
   document.getElementById('filter_frontier').value = "";
+  document.getElementById('filter_has_thinking').checked = false;
   applyFilters();
 }
 
