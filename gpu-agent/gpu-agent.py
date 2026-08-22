@@ -13,6 +13,7 @@ GET /status → {"hw": {...gleiche Felder wie llmproxy._hw_stats...}, "gaming_mo
 """
 
 import asyncio
+import platform
 import time
 
 import psutil
@@ -24,6 +25,13 @@ LISTEN_PORT = 11436
 POLL_INTERVAL_HW = 2
 POLL_INTERVAL_GAMING = 10
 
+# gpuhost is Windows now (host_meta.connection=winrm in labcontrol) -- no
+# systemctl/pgrep there. Windows process names for the services this agent
+# stops/starts during gaming mode; only Ollama is deployed on gpuhost so far
+# (no ComfyUI/whisper yet, unlike the Linux GAMING_SERVICES below).
+IS_WINDOWS = platform.system() == "Windows"
+WIN_GAMING_PROCESSES = ["ollama app.exe", "ollama.exe"]
+
 app = FastAPI()
 
 class GamingOverrideRequest(BaseModel):
@@ -32,6 +40,33 @@ class GamingOverrideRequest(BaseModel):
 _hw_stats: dict = {}
 _gaming_mode: bool = False
 _gaming_override: str = "auto"
+
+
+def _toggle_windows_services(stop: bool) -> None:
+    """Windows has no systemctl -- terminate/relaunch the process directly.
+    Only Ollama runs on gpuhost so far (no ComfyUI/whisper there yet); killing
+    "ollama.exe" also takes down any in-flight request, same tradeoff the
+    Linux `systemctl stop` path already makes.
+    """
+    if stop:
+        for proc in psutil.process_iter(["name"]):
+            if proc.info["name"] and proc.info["name"].lower() in (n.lower() for n in WIN_GAMING_PROCESSES):
+                try:
+                    proc.terminate()
+                except psutil.Error:
+                    pass
+    else:
+        import os
+        import subprocess
+
+        ollama_exe = os.path.join(
+            os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama", "ollama app.exe"
+        )
+        try:
+            subprocess.Popen([ollama_exe])
+        except OSError:
+            pass
+
 
 async def _poll_gaming_mode():
     global _gaming_mode, _gaming_override
@@ -42,6 +77,14 @@ async def _poll_gaming_mode():
                 current_mode = True
             elif _gaming_override == "off":
                 current_mode = False
+            elif IS_WINDOWS:
+                # No pgrep on Windows -- psutil.process_iter is the portable
+                # equivalent. Case-insensitive since Windows process names
+                # aren't.
+                current_mode = any(
+                    p.info["name"] and p.info["name"].lower() == "steam.exe"
+                    for p in psutil.process_iter(["name"])
+                )
             else:
                 proc = await asyncio.create_subprocess_exec(
                     "pgrep", "-x", "steam",
@@ -52,7 +95,9 @@ async def _poll_gaming_mode():
                 current_mode = (proc.returncode == 0)
 
             if current_mode != prev_mode:
-                if current_mode:
+                if IS_WINDOWS:
+                    _toggle_windows_services(stop=current_mode)
+                elif current_mode:
                     # Gaming mode turned on, stop services
                     await asyncio.create_subprocess_exec(
                         "systemctl", "stop", "ollama", "comfyui", "whisper",
