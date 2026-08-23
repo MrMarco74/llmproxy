@@ -1,4 +1,6 @@
 <p align="center">
+
+![License](https://img.shields.io/badge/license-MIT-blue.svg) ![Language](https://img.shields.io/badge/language-Python-informational.svg) ![AI generated](https://img.shields.io/badge/AI-generated-8A2BE2.svg)
   <img src="assets/logo.png" alt="llmproxy logo" width="120">
 </p>
 
