@@ -68,7 +68,9 @@ def _init_db(db_path: Path):
             has_tools INTEGER DEFAULT 0, num_tool_calls INTEGER DEFAULT 0,
             num_ctx INTEGER, complexity_score REAL, predicted_duration_s REAL,
             routed_from TEXT, hostname TEXT,
-            project TEXT, org_group TEXT, user TEXT
+            project TEXT, org_group TEXT, user TEXT,
+            gpu_seconds REAL, images INTEGER DEFAULT 0, comfy_prompt_id TEXT,
+            videos INTEGER DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS budgets (
             token_name TEXT, date TEXT, tokens_used INTEGER DEFAULT 0,

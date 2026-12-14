@@ -8,6 +8,59 @@
 
 <div class="grid grid-cols-1 gap-4 mb-4 max-w-4xl">
 
+  <div class="card relative pl-10 border-l-4 border-l-[#a6e3a1]">
+    <div class="absolute left-[-11px] top-4 w-5 h-5 rounded-full bg-[#a6e3a1] border-4 border-[#1e1e2e]"></div>
+    <div class="flex justify-between items-center mb-2">
+      <h2 class="font-bold text-[#a6e3a1] text-lg">v2.23.0 &mdash; Logging pro Client</h2>
+      <span class="text-sm text-[#7f849c]">13. Dezember 2026</span>
+    </div>
+    <ul class="list-disc pl-5 space-y-2 text-[#cdd6f4] text-sm">
+      <li><strong>Checkbox &bdquo;Inhalte loggen&ldquo;</strong> im Client-Dialog (<code>logging: false</code> in <code>clients.yaml</code>): kein Prompt-, Antwort- oder Denktext f&uuml;r diesen Client, auch nicht in Fehlern, Safeguard-Ereignissen und audit.log/Splunk. Metriken bleiben f&uuml;r Limits und Chargeback. Badge &bdquo;Kein Log&ldquo;.</li>
+      <li><strong>&bdquo;Logs l&ouml;schen&ldquo;</strong> pro Client (<code>POST /admin/clients/{name}/logs/delete</code>, nur Admin, Best&auml;tigung per Clientname): l&ouml;scht Requests, Fehler, Safeguard-Ereignisse, Profil und abgeschlossene ComfyUI-Auftr&auml;ge. Tagesz&auml;hler f&uuml;r Limits bleiben.</li>
+      <li><strong>Modell-Konsolidierung</strong> (<code>config/model_consolidation.yaml</code>, wird mit dem Code ausgerollt): 35 alte Modellnamen gehen auf <code>gemma4:12b-it-qat</code> bzw. <code>qwen3.6-35b-a3b-abliterated-mtp</code> &mdash; nur wenn das Ziel angeboten wird, nie f&uuml;r Clients mit <code>bypass_router</code>. Der angefragte Name steht in <code>routed_from</code>. Audit-/Analyse-Modell und Guardrail-Umleitung jetzt <code>gemma4:12b-it-qat</code>.</li>
+      <li><strong>&bdquo;Analyse&ldquo;</strong> pro Client (<code>POST /admin/log/analyze</code>): Freitext- oder NLP-Suche in den Logs mit dem lokalen Modell aus <code>audit.yaml</code> (optional <code>analyze_model</code>). Antwort mit Verweisen auf Eintr&auml;ge, die direkt im Log ge&ouml;ffnet werden (<code>/log?id=</code>).</li>
+    </ul>
+  </div>
+
+  <div class="card relative pl-10 border-l-4 border-l-[#f9e2af]">
+    <div class="absolute left-[-11px] top-4 w-5 h-5 rounded-full bg-[#f9e2af] border-4 border-[#1e1e2e]"></div>
+    <div class="flex justify-between items-center mb-2">
+      <h2 class="font-bold text-[#f9e2af] text-lg">v2.22.0 &mdash; GPU-Wechsel zwischen LLM und ComfyUI</h2>
+      <span class="text-sm text-[#7f849c]">10. Dezember 2026</span>
+    </div>
+    <ul class="list-disc pl-5 space-y-2 text-[#cdd6f4] text-sm">
+      <li><strong>Neues Client-Flag <code>gpu_wait_s</code></strong> (<code>clients.yaml</code> bzw. Feld &bdquo;GPU-Wartezeit&ldquo; unter Admin &rarr; Clients, Standard 0): LLM-Anfragen warten so lange, solange ComfyUI die GPU hat, statt sofort 503 zu bekommen oder in die Cloud zu gehen.</li>
+      <li>Wartet eine Anfrage, wird ein ruhendes ComfyUI schon nach <code>wait_unload_grace_s</code> (20&nbsp;s) beendet.</li>
+      <li>Vor einem ComfyUI-Start laufen begonnene LLM-Antworten erst aus (<code>drain_max_s</code>).</li>
+      <li>F&uuml;r Clients mit <code>gpu_wait_s</code> bleiben Status und Bilder auch nach dem Entladen abrufbar.</li>
+    </ul>
+  </div>
+
+  <div class="card relative pl-10 border-l-4 border-l-[#89b4fa]">
+    <div class="absolute left-[-11px] top-4 w-5 h-5 rounded-full bg-[#89b4fa] border-4 border-[#1e1e2e]"></div>
+    <div class="flex justify-between items-center mb-2">
+      <h2 class="font-bold text-[#89b4fa] text-lg">v2.21.1 &mdash; Auto-Router-Bypass im Client-Dialog</h2>
+      <span class="text-sm text-[#7f849c]">1. Dezember 2026</span>
+    </div>
+    <ul class="list-disc pl-5 space-y-2 text-[#cdd6f4] text-sm">
+      <li><strong>Neue Checkbox &bdquo;Auto-Router umgehen&ldquo;</strong> im Client-Dialog (Admin &rarr; Clients) setzt <code>bypass_router</code>; die Clients-Tabelle zeigt es als Badge &bdquo;Kein Router&ldquo;.</li>
+      <li><strong>Fix:</strong> &bdquo;Edit&ldquo; &rarr; &bdquo;Save&ldquo; hat bisher alle Schl&uuml;ssel ohne Formularfeld verworfen (u.&nbsp;a. <code>bypass_router</code> und Klartext-<code>token</code>). Der bestehende Eintrag bleibt jetzt die Basis.</li>
+    </ul>
+  </div>
+
+  <div class="card relative pl-10 border-l-4 border-l-[#a6e3a1]">
+    <div class="absolute left-[-11px] top-4 w-5 h-5 rounded-full bg-[#a6e3a1] border-4 border-[#1e1e2e]"></div>
+    <div class="flex justify-between items-center mb-2">
+      <h2 class="font-bold text-[#a6e3a1] text-lg">v2.21.0 &mdash; Seite &bdquo;ComfyUI-Warteschlange&ldquo;</h2>
+      <span class="text-sm text-[#7f849c]">30. November 2026</span>
+    </div>
+    <ul class="list-disc pl-5 space-y-2 text-[#cdd6f4] text-sm">
+      <li><strong>Neue Seite <code>/comfy-queue</code> (Men&uuml;punkt &bdquo;ComfyUI&ldquo;):</strong> zeigt an einer Stelle, ob ComfyUI l&auml;uft, was in ComfyUIs eigener Queue l&auml;uft und wartet (mit Client und Workflow-Hinweis), die offenen und zuletzt abgeschlossenen Auftr&auml;ge der dauerhaften Warteschlange (<code>comfy_jobs</code>, alle Tokens, mit Neueinreichungen) und die aktiven GPU-Reservierungen. Aktualisiert sich alle 5&nbsp;s.</li>
+      <li><strong>Neuer Proxy-Endpunkt <code>GET /admin/comfy/queue</code> (nur Admin):</strong> holt ComfyUIs <code>/queue</code> selbst &mdash; das Dashboard spricht gpuhost:8188 nie direkt an. Nur lesend, startet ComfyUI nie; bei gestopptem ComfyUI meldet er &bdquo;gestoppt&ldquo; ohne Anfrage an gpuhost.</li>
+      <li>Wer eine Reservierung angelegt hat (<code>created_by</code>), sehen nur Admins.</li>
+    </ul>
+  </div>
+
   <div class="card relative pl-10 border-l-4 border-l-[#cba6f7]">
     <div class="absolute left-[-11px] top-4 w-5 h-5 rounded-full bg-[#cba6f7] border-4 border-[#1e1e2e]"></div>
     <div class="flex justify-between items-center mb-2">

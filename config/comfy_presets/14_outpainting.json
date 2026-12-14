@@ -1,0 +1,180 @@
+{
+  "1": {
+    "class_type": "CheckpointLoaderSimple",
+    "inputs": {
+      "ckpt_name": "ponyDiffusionV6XL.safetensors"
+    },
+    "_meta": {
+      "title": "Checkpoint"
+    }
+  },
+  "2": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "Marco.jpeg"
+    },
+    "_meta": {
+      "title": "Ausgangsbild"
+    }
+  },
+  "3": {
+    "class_type": "ImagePadForOutpaint",
+    "inputs": {
+      "image": [
+        "2",
+        0
+      ],
+      "left": 256,
+      "top": 0,
+      "right": 256,
+      "bottom": 128,
+      "feathering": 48
+    },
+    "_meta": {
+      "title": "Rand anlegen"
+    }
+  },
+  "4": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "score_9, score_8_up, score_7_up, source_photo, 1girl, solo, nude, large breasts, detailed skin texture, lying on bed, bedroom, soft window light, looking at viewer, detailed face, detailed eyes",
+      "clip": [
+        "1",
+        1
+      ]
+    },
+    "_meta": {
+      "title": "Prompt positiv"
+    }
+  },
+  "5": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "score_6, score_5, score_4, source_cartoon, source_anime, embedding:zPDXL3, embedding:Stable_Yogis_PDXL_Negatives-neg, embedding:Stable_Yogis_Anatomy_Negatives-neg, worst quality, low quality, watermark, text, signature, bad hands, extra fingers, missing fingers, deformed, mutated",
+      "clip": [
+        "1",
+        1
+      ]
+    },
+    "_meta": {
+      "title": "Prompt negativ"
+    }
+  },
+  "6": {
+    "class_type": "INPAINT_VAEEncodeInpaintConditioning",
+    "inputs": {
+      "positive": [
+        "4",
+        0
+      ],
+      "negative": [
+        "5",
+        0
+      ],
+      "vae": [
+        "1",
+        2
+      ],
+      "pixels": [
+        "3",
+        0
+      ],
+      "mask": [
+        "3",
+        1
+      ]
+    },
+    "_meta": {
+      "title": "Inpaint-Conditioning"
+    }
+  },
+  "7": {
+    "class_type": "INPAINT_LoadFooocusInpaint",
+    "inputs": {
+      "head": "fooocus_inpaint_head.pth",
+      "patch": "inpaint_v26.fooocus.patch"
+    },
+    "_meta": {
+      "title": "Fooocus-Patch"
+    }
+  },
+  "8": {
+    "class_type": "INPAINT_ApplyFooocusInpaint",
+    "inputs": {
+      "model": [
+        "1",
+        0
+      ],
+      "patch": [
+        "7",
+        0
+      ],
+      "latent": [
+        "6",
+        2
+      ]
+    },
+    "_meta": {
+      "title": "Patch anwenden"
+    }
+  },
+  "9": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "8",
+        0
+      ],
+      "seed": 123456789,
+      "steps": 25,
+      "cfg": 7.0,
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "positive": [
+        "6",
+        0
+      ],
+      "negative": [
+        "6",
+        1
+      ],
+      "latent_image": [
+        "6",
+        2
+      ],
+      "denoise": 1.0
+    },
+    "_meta": {
+      "title": "Sampler"
+    }
+  },
+  "10": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "9",
+        0
+      ],
+      "vae": [
+        "1",
+        2
+      ]
+    },
+    "_meta": {
+      "title": "Decode"
+    }
+  },
+  "11": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "10",
+        0
+      ],
+      "filename_prefix": "nsfw/%year%-%month%-%day%/14_outpaint"
+    },
+    "_meta": {
+      "title": "Speichern"
+    }
+  }
+}

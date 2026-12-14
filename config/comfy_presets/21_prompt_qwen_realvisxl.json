@@ -1,0 +1,447 @@
+{
+  "1": {
+    "class_type": "OllamaConnectivityV2",
+    "inputs": {
+      "url": "http://127.0.0.1:11434",
+      "model": "qwen3.5-9b-uncensored:q6_k",
+      "keep_alive": 0,
+      "keep_alive_unit": "minutes"
+    },
+    "_meta": {
+      "title": "Ollama: qwen3.5-9b-uncensored:q6_k"
+    }
+  },
+  "2": {
+    "class_type": "OllamaOptionsV2",
+    "inputs": {
+      "enable_mirostat": false,
+      "mirostat": 0,
+      "enable_mirostat_eta": false,
+      "mirostat_eta": 0.1,
+      "enable_mirostat_tau": false,
+      "mirostat_tau": 5.0,
+      "enable_num_ctx": true,
+      "num_ctx": 4096,
+      "enable_repeat_last_n": false,
+      "repeat_last_n": 64,
+      "enable_repeat_penalty": true,
+      "repeat_penalty": 1.15,
+      "enable_temperature": true,
+      "temperature": 0.85,
+      "enable_seed": true,
+      "seed": 123456789,
+      "enable_stop": false,
+      "stop": "",
+      "enable_tfs_z": false,
+      "tfs_z": 1.0,
+      "enable_num_predict": true,
+      "num_predict": 220,
+      "enable_top_k": true,
+      "top_k": 50,
+      "enable_top_p": true,
+      "top_p": 0.95,
+      "enable_min_p": false,
+      "min_p": 0.0,
+      "debug": false
+    },
+    "_meta": {
+      "title": "Ollama-Optionen"
+    }
+  },
+  "3": {
+    "class_type": "OllamaGenerateV2",
+    "inputs": {
+      "system": "You write prompts for a photorealistic SDXL image model.\nRules:\n- Output ONLY the prompt itself: one dense descriptive sentence plus comma-separated photographic details.\n- No prose framing, no explanation, no quotes.\n- Name the subject, pose, clothing or nudity, setting, light direction, lens and depth of field.\n- Do NOT add quality or resolution boilerplate such as '8k uhd'.\n- Everything depicted is an adult. Never describe youth, school settings, or small body types.",
+      "prompt": "a woman sitting on the edge of a bathtub in a steamy bathroom, morning light through a frosted window",
+      "think": false,
+      "keep_context": false,
+      "format": "text",
+      "connectivity": [
+        "1",
+        0
+      ],
+      "options": [
+        "2",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "<<< HIER die Bildidee eintippen"
+    }
+  },
+  "4": {
+    "class_type": "ShowText|pysssss",
+    "inputs": {
+      "text": [
+        "3",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "fertiger Prompt"
+    }
+  },
+  "5": {
+    "class_type": "CheckpointLoaderSimple",
+    "inputs": {
+      "ckpt_name": "realvisxlV50_bakedvae_fp16.safetensors"
+    },
+    "_meta": {
+      "title": "Checkpoint"
+    }
+  },
+  "6": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": [
+        "3",
+        0
+      ],
+      "clip": [
+        "5",
+        1
+      ]
+    },
+    "_meta": {
+      "title": "Prompt positiv"
+    }
+  },
+  "7": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "embedding:negativeXL_D, embedding:unaestheticXL_bp5, cartoon, anime, 3d render, painting, illustration, cgi, doll, plastic skin, airbrushed, worst quality, low quality, bad anatomy, bad hands, extra fingers, watermark, text",
+      "clip": [
+        "5",
+        1
+      ]
+    },
+    "_meta": {
+      "title": "Prompt negativ"
+    }
+  },
+  "8": {
+    "class_type": "EmptyLatentImage",
+    "inputs": {
+      "width": 832,
+      "height": 1216,
+      "batch_size": 1
+    },
+    "_meta": {
+      "title": "Leeres Latent"
+    }
+  },
+  "9": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "5",
+        0
+      ],
+      "seed": 123456789,
+      "steps": 30,
+      "cfg": 7.0,
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "positive": [
+        "6",
+        0
+      ],
+      "negative": [
+        "7",
+        0
+      ],
+      "latent_image": [
+        "8",
+        0
+      ],
+      "denoise": 1.0
+    },
+    "_meta": {
+      "title": "Sampler Basis"
+    }
+  },
+  "10": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "9",
+        0
+      ],
+      "vae": [
+        "5",
+        2
+      ]
+    },
+    "_meta": {
+      "title": "Decode Basis"
+    }
+  },
+  "11": {
+    "class_type": "UpscaleModelLoader",
+    "inputs": {
+      "model_name": "4x_foolhardy_Remacri.pth"
+    },
+    "_meta": {
+      "title": "Upscale-Modell"
+    }
+  },
+  "12": {
+    "class_type": "ImageUpscaleWithModel",
+    "inputs": {
+      "upscale_model": [
+        "11",
+        0
+      ],
+      "image": [
+        "10",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "4x hochskalieren"
+    }
+  },
+  "13": {
+    "class_type": "ImageScale",
+    "inputs": {
+      "image": [
+        "12",
+        0
+      ],
+      "upscale_method": "lanczos",
+      "width": 1248,
+      "height": 1824,
+      "crop": "disabled"
+    },
+    "_meta": {
+      "title": "auf 1.5x zurueck"
+    }
+  },
+  "14": {
+    "class_type": "VAEEncode",
+    "inputs": {
+      "pixels": [
+        "13",
+        0
+      ],
+      "vae": [
+        "5",
+        2
+      ]
+    },
+    "_meta": {
+      "title": "Encode fuer Hires"
+    }
+  },
+  "15": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "5",
+        0
+      ],
+      "seed": 123456790,
+      "steps": 18,
+      "cfg": 6.0,
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "positive": [
+        "6",
+        0
+      ],
+      "negative": [
+        "7",
+        0
+      ],
+      "latent_image": [
+        "14",
+        0
+      ],
+      "denoise": 0.4
+    },
+    "_meta": {
+      "title": "Sampler Hires (denoise 0.40)"
+    }
+  },
+  "16": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "15",
+        0
+      ],
+      "vae": [
+        "5",
+        2
+      ]
+    },
+    "_meta": {
+      "title": "Decode Hires"
+    }
+  },
+  "17": {
+    "class_type": "UltralyticsDetectorProvider",
+    "inputs": {
+      "model_name": "bbox/face_yolov8m.pt"
+    },
+    "_meta": {
+      "title": "Gesichts-Detektor"
+    }
+  },
+  "18": {
+    "class_type": "UltralyticsDetectorProvider",
+    "inputs": {
+      "model_name": "bbox/hand_yolov8s.pt"
+    },
+    "_meta": {
+      "title": "Hand-Detektor"
+    }
+  },
+  "19": {
+    "class_type": "SAMLoader",
+    "inputs": {
+      "model_name": "sam_vit_b_01ec64.pth",
+      "device_mode": "AUTO"
+    },
+    "_meta": {
+      "title": "SAM"
+    }
+  },
+  "20": {
+    "class_type": "FaceDetailer",
+    "inputs": {
+      "image": [
+        "16",
+        0
+      ],
+      "model": [
+        "5",
+        0
+      ],
+      "clip": [
+        "5",
+        1
+      ],
+      "vae": [
+        "5",
+        2
+      ],
+      "guide_size": 512.0,
+      "guide_size_for": true,
+      "max_size": 1024.0,
+      "seed": 123456791,
+      "steps": 20,
+      "cfg": 6.0,
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "positive": [
+        "6",
+        0
+      ],
+      "negative": [
+        "7",
+        0
+      ],
+      "denoise": 0.45,
+      "feather": 5,
+      "noise_mask": true,
+      "force_inpaint": true,
+      "bbox_threshold": 0.5,
+      "bbox_dilation": 10,
+      "bbox_crop_factor": 3.0,
+      "sam_detection_hint": "center-1",
+      "sam_dilation": 0,
+      "sam_threshold": 0.93,
+      "sam_bbox_expansion": 0,
+      "sam_mask_hint_threshold": 0.7,
+      "sam_mask_hint_use_negative": "False",
+      "drop_size": 10,
+      "bbox_detector": [
+        "17",
+        0
+      ],
+      "wildcard": "",
+      "cycle": 1,
+      "sam_model_opt": [
+        "19",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "FaceDetailer Gesicht"
+    }
+  },
+  "21": {
+    "class_type": "FaceDetailer",
+    "inputs": {
+      "image": [
+        "20",
+        0
+      ],
+      "model": [
+        "5",
+        0
+      ],
+      "clip": [
+        "5",
+        1
+      ],
+      "vae": [
+        "5",
+        2
+      ],
+      "guide_size": 384.0,
+      "guide_size_for": true,
+      "max_size": 1024.0,
+      "seed": 123456792,
+      "steps": 20,
+      "cfg": 6.0,
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "positive": [
+        "6",
+        0
+      ],
+      "negative": [
+        "7",
+        0
+      ],
+      "denoise": 0.35,
+      "feather": 5,
+      "noise_mask": true,
+      "force_inpaint": true,
+      "bbox_threshold": 0.5,
+      "bbox_dilation": 10,
+      "bbox_crop_factor": 2.5,
+      "sam_detection_hint": "center-1",
+      "sam_dilation": 0,
+      "sam_threshold": 0.93,
+      "sam_bbox_expansion": 0,
+      "sam_mask_hint_threshold": 0.7,
+      "sam_mask_hint_use_negative": "False",
+      "drop_size": 10,
+      "bbox_detector": [
+        "18",
+        0
+      ],
+      "wildcard": "",
+      "cycle": 1
+    },
+    "_meta": {
+      "title": "FaceDetailer Haende"
+    }
+  },
+  "22": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "21",
+        0
+      ],
+      "filename_prefix": "nsfw/%year%-%month%-%day%/21_qwen_realvis"
+    },
+    "_meta": {
+      "title": "Speichern"
+    }
+  }
+}

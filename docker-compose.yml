@@ -12,6 +12,11 @@ services:
     environment:
       - LLMPROXY_STATUS_URL=https://llmproxy.internal.example.org:11435
       - DB_PATH=/data/llmproxy.db
+      # Anzeige-/Tagesgrenzen-Zeitzone. Muss zur LLMPROXY_TZ des Proxys passen,
+      # sonst weichen die Tagesgrenzen des Dashboards von den gespeicherten
+      # date-Spalten ab. Wird vom .env auf dem Host gesetzt (Ansible), Default
+      # hier ist Europe/Berlin.
+      - LLMPROXY_TZ=${LLMPROXY_TZ:-Europe/Berlin}
       # Set the real value on the host (e.g. via an env_file not committed to git),
       # not here — must match _ADMIN_TOKEN's /opt/llmproxy/.admin_token on the proxy host.
       - LLMPROXY_ADMIN_TOKEN=${LLMPROXY_ADMIN_TOKEN:-}

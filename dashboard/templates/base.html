@@ -68,6 +68,7 @@
   <a href="/failures"class="nav-link {% if '/failures' in request.url.path %}active{% endif %}">Failures</a>
   <a href="/log"     class="nav-link {% if '/log' in request.url.path %}active{% endif %}">Log</a>
   <a href="/audit"   class="nav-link {% if '/audit' in request.url.path %}active{% endif %}">Audit</a>
+  <a href="/comfy-queue" class="nav-link {% if '/comfy-queue' in request.url.path %}active{% endif %}">ComfyUI</a>
   {% if role in ('admin', 'finance') %}
   <a href="/chargeback" class="nav-link {% if '/chargeback' in request.url.path %}active{% endif %}">Chargeback</a>
   {% endif %}
@@ -122,6 +123,17 @@ function timeAgo(ts) {
   return Math.floor(d/3600) + 'h ago';
 }
 function fmt(n) { return n?.toLocaleString('de-DE') ?? '—'; }
+// Timestamps kommen als UTC mit Offset ("2026-09-13T11:00:00+00:00") und werden
+// in der Zeitzone des Browsers angezeigt. Wichtig: ohne Offset liest
+// `new Date()` den String als lokale Zeit — deshalb ergaenzt der Server den
+// Offset (siehe dashboard/app.py:_iso_utc).
+function fmtTs(ts, opts) {
+  if (!ts) return '—';
+  const d = new Date(ts);
+  if (isNaN(d)) return ts;
+  return d.toLocaleString('de-DE', opts);
+}
+function fmtTime(ts) { return fmtTs(ts, { hour: '2-digit', minute: '2-digit', second: '2-digit' }); }
 function fmtMB(mb) {
   if (mb == null) return '—';
   if (mb >= 1024) return (mb/1024).toFixed(1) + ' GB';
@@ -179,7 +191,7 @@ function renderNotifications(items) {
                  onclick="markRead(${n.id}, this)">
       <div class="notif-title">${escHtml(n.title)}</div>
       <div class="notif-msg">${escHtml(n.message)}</div>
-      <div class="notif-ts">${n.ts || ''}</div>
+      <div class="notif-ts">${fmtTs(n.ts)}</div>
     </div>`;
   }).join('');
 }

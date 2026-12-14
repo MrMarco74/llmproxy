@@ -1,0 +1,17 @@
+# llmproxy — Aufbewahrungsfristen für die Log-Tabellen
+#
+# Der Proxy räumt automatisch auf (alle `interval_h` Stunden, siehe
+# _retention_loop); derselbe Lauf steckt hinter dem Admin-Endpunkt
+# POST /maintenance/cleanup. Ohne diese Datei gelten die Defaults aus
+# RETENTION_DEFAULTS in proxy/llmproxy.py (identisch mit den Werten hier).
+#
+# Achtung: `requests_days` hängt an der `date`-Spalte (lokales Datum), alles
+# andere am UTC-Timestamp `ts`.
+
+requests_days:        180   # Abrechnung/Chargeback braucht Historie
+failures_days:         14
+notifications_days:    30
+guardrail_events_days: 30
+admin_actions_days:   365   # Audit-Spur, klein und langlebig
+interval_h:            24   # Abstand der automatischen Läufe
+vacuum:              true   # nach dem Löschen Speicher an das FS zurückgeben

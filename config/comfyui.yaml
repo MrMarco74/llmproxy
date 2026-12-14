@@ -1,0 +1,34 @@
+# llmproxy — ComfyUI on demand
+#
+# Der Proxy besitzt den GPU-Lebenszyklus von ComfyUI (siehe _comfy_tick /
+# _comfy_ensure_running): eine Anfrage auf :18189 startet ComfyUI über den
+# gpu-agent und sperrt Ollama; nach `idle_unload_s` Leerlauf wird ComfyUI
+# beendet — nur so ist das ganze VRAM wieder frei — und der Auto-Lock fällt.
+#
+# Die Werte hier entsprechen exakt den bisherigen Code-Defaults; die Datei macht
+# sie nur sichtbar und änderbar. Achtung: der Inhalt *ersetzt* die Defaults,
+# also alle drei Schlüssel gesetzt lassen.
+
+# Bei Bedarf automatisch starten (POST /prompt, Upload oder Öffnen der UI).
+# false = ComfyUI muss manuell über /maintenance/comfyui-start gestartet werden.
+autostart: true
+
+# Leerlauf in Sekunden, danach wird ComfyUI beendet und Ollama entsperrt.
+# 0 schaltet den Idle-Unload ab (ComfyUI bliebe dann dauerhaft im VRAM).
+# Als "Aktivität" zählt jede Anfrage über den ComfyUI-Port, nicht nur ein Render
+# — ein offener Browser-Tab hält ComfyUI also am Leben.
+idle_unload_s: 600
+
+# So lange wird nach dem Start auf ein antwortendes ComfyUI gewartet, bevor die
+# auslösende Anfrage aufgibt (Kaltstart inkl. Scheduled Task auf dem GPU-Host).
+start_timeout_s: 180
+
+# Wartet eine LLM-Anfrage (Client mit gpu_wait_s in clients.yaml) auf die GPU,
+# wird ComfyUI schon nach so vielen Sekunden Ruhe beendet statt nach idle_unload_s.
+wait_unload_grace_s: 20
+# Vor einem ComfyUI-Start duerfen laufende LLM-Antworten so lange fertig werden.
+drain_max_s: 300
+# Ergebnisse (fuer Clients mit gpu_wait_s) auch nach dem Entladen abrufbar.
+cache_max_mb: 2048
+cache_max_file_mb: 512
+cache_keep_h: 24

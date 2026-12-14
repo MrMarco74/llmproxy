@@ -1,6 +1,4 @@
 <p align="center">
-
-![License](https://img.shields.io/badge/license-MIT-blue.svg) ![Language](https://img.shields.io/badge/language-Python-informational.svg) ![AI generated](https://img.shields.io/badge/AI-generated-8A2BE2.svg)
   <img src="assets/logo.png" alt="llmproxy logo" width="120">
 </p>
 
@@ -119,6 +117,15 @@ Default config files live in `config/` in this repo. `install.sh` copies them to
 - `pricing.yaml` — €/1k-token pricing per model, used by the chargeback API (`/admin/chargeback/*`) to cost out frontier-LLM usage. Local Ollama models and any model without a price entry are counted as 0€ (surfaced as `unpriced_models` in API responses).
 - `guardrails.yaml` — DLP/abuse rules (deny/redirect/reduce-effort/...) evaluated per request; see [docs/technical.md](docs/technical.md#guardrailsyaml).
 - `splunk.yaml` — optional Splunk HTTP Event Collector export config (URL/index/TLS — the token itself lives encrypted in the DB, not here); see [docs/api.md](docs/api.md#splunk-hec-export).
+- `retention.yaml` — how long log rows are kept. The proxy prunes on its own (`_retention_loop`, every `interval_h` hours); `POST /maintenance/cleanup` runs the same code on demand. `audit.log` rotates separately via `config/logrotate/llmproxy`.
+- `model_aliases.yaml` — maps model names clients ask for onto models that actually exist, for clients you can't change (a cron job whose model was renamed, say). The original name is kept in `requests.routed_from`.
+- `wol.yaml` — Wake-on-LAN for the GPU host, including `quiet_hours` (local time) during which it is left asleep.
+- `comfyui.yaml` — on-demand ComfyUI lifecycle (`autostart`, `idle_unload_s`); see [docs/technical.md](docs/technical.md).
+
+Timestamps: `ts` columns are UTC with an explicit offset, `date` columns and all
+daily boundaries (budgets, reports) use the local calendar date from
+`LLMPROXY_TZ` (default `Europe/Berlin`). Existing rows from before this change
+are migrated by `scripts/migrate_timestamps.py --apply` (idempotent).
 
 Client bearer tokens and frontier provider API keys are **not** stored in
 these YAML files — they live Fernet-encrypted in the `secrets` DB table
@@ -173,6 +180,17 @@ export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <the client's llmproxy b
 export OTEL_LOG_USER_PROMPTS=1
 export OTEL_LOG_ASSISTANT_RESPONSES=1
 ```
+
+`scripts/setup_claude_code_telemetry.sh <bearer-token> [endpoint] [rc-file]`
+(re-)installs this block idempotently — run it whenever these exports go
+missing from your shell rc (dotfiles reset, new machine/terminal profile)
+and Claude Code drops out of the dashboard/budgets.
+
+Note: Claude Code always redacts extended-thinking content in this OTel
+export, regardless of env vars — Anthropic's telemetry spec has no opt-out
+for it. Thinking traces are only captured on llmproxy's native `/v1/messages`
+passthrough (an `ANTHROPIC_API_KEY` pointed at llmproxy instead of `claude
+login`), not this OAuth/telemetry path.
 
 ## Access control (RBAC)
 

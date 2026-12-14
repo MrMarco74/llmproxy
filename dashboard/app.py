@@ -8,10 +8,12 @@ und konsumiert /status/stream vom llmproxy.
 import json
 import os
 import sqlite3
-from datetime import date, datetime, timedelta
+import zoneinfo
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
+from urllib.parse import quote
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -20,6 +22,66 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
 DB_PATH            = Path(os.environ.get("DB_PATH", "/data/llmproxy.db"))
+
+# ── Zeitzonen ─────────────────────────────────────────────────────────────────
+# Der Proxy-Host (und dieser Container) laufen auf UTC, gelesen wird in lokaler
+# Zeit. Der Proxy schreibt `ts` als aware UTC ("...+00:00") und `date` als
+# lokales Datum; hier wird dasselbe LLMPROXY_TZ benutzt, damit Tagesgrenzen auf
+# beiden Seiten identisch sind.
+LOCAL_TZ_NAME      = os.environ.get("LLMPROXY_TZ", "Europe/Berlin")
+try:
+    LOCAL_TZ = zoneinfo.ZoneInfo(LOCAL_TZ_NAME)
+except Exception:
+    LOCAL_TZ = timezone.utc
+
+
+def _iso_utc(value):
+    """Macht einen `ts`-Wert selbsterklärend: naiver Altbestand stammt vom
+    UTC-Host und bekommt den Offset ergänzt. Ohne Offset liest `new Date(ts)`
+    im Browser den Wert als *lokale* Zeit — genau daher kamen die um den Offset
+    verschobenen Charts."""
+    if not isinstance(value, str) or not value:
+        return value
+    try:
+        parsed = datetime.fromisoformat(value.replace(" ", "T"))
+    except ValueError:
+        return value
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def _normalise_ts(rows: list[dict], *fields: str) -> list[dict]:
+    """`_iso_utc` über alle Zeitstempel-Spalten einer Ergebnisliste."""
+    for row in rows:
+        for field in (fields or ("ts",)):
+            if field in row:
+                row[field] = _iso_utc(row[field])
+    return rows
+
+
+def _local_date(now: datetime | None = None, days_ago: int = 0) -> str:
+    """Lokales Kalenderdatum (optional N Tage zurück) — passend zur
+    `date`-Spalte, die der Proxy in lokaler Zeit schreibt."""
+    local_now = (now or datetime.now(timezone.utc)).astimezone(LOCAL_TZ)
+    return (local_now - timedelta(days=days_ago)).date().isoformat()
+
+
+def _local_ts_str(value) -> str:
+    """`ts` als lesbare lokale Zeit — für serverseitig gerenderte Templates."""
+    normalised = _iso_utc(value)
+    if not isinstance(normalised, str):
+        return ""
+    try:
+        return datetime.fromisoformat(normalised).astimezone(LOCAL_TZ).strftime("%d.%m.%Y %H:%M:%S")
+    except ValueError:
+        return normalised
+
+
+def _utc_since(minutes: int) -> str:
+    """Untere `ts`-Grenze für ein Zeitfenster, im Format der ts-Spalte."""
+    return (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat(timespec="seconds")
+
 PROXY_URL          = os.environ.get("LLMPROXY_STATUS_URL", "https://llmproxy.internal.example.org:11435")
 PROXY_STREAM       = f"{PROXY_URL.rstrip('/')}/status/stream"
 PROXY_STATUS       = f"{PROXY_URL.rstrip('/')}/status"
@@ -58,7 +120,7 @@ _PUBLIC_PREFIXES = ("/login", "/static", "/favicon.ico", "/healthz")
 
 _ADMIN_ONLY_PREFIXES = (
     "/admin", "/settings",
-    "/api/admin/clients", "/api/admin/tokens", "/api/admin/frontier", "/api/admin/fallback",
+    "/api/admin/clients", "/api/admin/log-analyze", "/api/admin/tokens", "/api/admin/frontier", "/api/admin/fallback",
     "/api/admin/guardrails", "/api/admin/bans", "/api/admin/unban", "/api/admin/actions",
     "/api/admin/models", "/api/admin/wol_config", "/api/admin/ping_test", "/api/admin/test_ollama",
     "/api/admin/llm_config", "/api/admin/test_frontier", "/api/admin/fetch_models",
@@ -114,6 +176,7 @@ class AuthGateMiddleware(BaseHTTPMiddleware):
 app = FastAPI(title="llmproxy Dashboard")
 app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
+templates.env.filters["localts"] = _local_ts_str
 
 # Middleware order matters: the LAST one added is OUTERMOST (runs first),
 # so SessionMiddleware must be added after AuthGateMiddleware for
@@ -246,7 +309,7 @@ async def trends_redirect():
 
 @app.get("/api/stats/inference")
 async def api_stats_inference(minutes: int = 60, limit: int = 500):
-    since = (datetime.now() - timedelta(minutes=minutes)).isoformat(timespec="seconds")
+    since = _utc_since(minutes)
     rows = _query("""
         SELECT ts, model, tokens_per_second, num_ctx, ttft_s, duration_s,
                prompt_tokens, completion_tokens, total_tokens
@@ -256,14 +319,14 @@ async def api_stats_inference(minutes: int = 60, limit: int = 500):
         LIMIT ?
     """, [since, limit])
     rows.reverse()  # chronologisch aufsteigend fürs Charting
-    return JSONResponse(rows)
+    return JSONResponse(_normalise_ts(rows))
 
 
 # ── History View ──────────────────────────────────────────────────────────────
 
 @app.get("/history", response_class=HTMLResponse)
 async def history(request: Request, days: int = 7):
-    since = (date.today() - timedelta(days=days)).isoformat()
+    since = _local_date(days_ago=days)
 
     by_model = _query("""
         SELECT model, COUNT(*) as requests,
@@ -324,11 +387,11 @@ async def history(request: Request, days: int = 7):
 
 @app.get("/failures", response_class=HTMLResponse)
 async def failures_view(request: Request, limit: int = 100):
-    failures = _query("""
+    failures = _normalise_ts(_query("""
         SELECT ts, model, client_ip, endpoint, status_code,
                failure_reason, last_user_message
         FROM failures ORDER BY id DESC LIMIT ?
-    """, [limit])
+    """, [limit]))
 
     by_reason = _query("""
         SELECT failure_reason, COUNT(*) as count
@@ -390,6 +453,26 @@ async def api_admin_clients_save(request: Request):
         data = await request.json()
         async with httpx.AsyncClient(timeout=3.0, headers=_ADMIN_HEADERS) as client:
             r = await client.post(f"{PROXY_URL}/admin/clients", json=data)
+            return r.json()
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+@app.post("/api/admin/clients/{token_name}/logs/delete")
+async def api_admin_client_logs_delete(token_name: str, request: Request):
+    try:
+        data = await request.json()
+        async with httpx.AsyncClient(timeout=60.0, headers=_ADMIN_HEADERS) as client:
+            r = await client.post(f"{PROXY_URL}/admin/clients/{quote(token_name, safe='')}/logs/delete", json=data)
+            return r.json()
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+@app.post("/api/admin/log-analyze")
+async def api_admin_log_analyze(request: Request):
+    try:
+        data = await request.json()
+        async with httpx.AsyncClient(timeout=400.0, headers=_ADMIN_HEADERS) as client:
+            r = await client.post(f"{PROXY_URL}/admin/log/analyze", json=data)
             return r.json()
     except Exception as e:
         return {"ok": False, "error": str(e)}
@@ -548,7 +631,7 @@ async def api_admin_models():
 
 @app.get("/api/admin/clients_usage")
 async def api_admin_clients_usage():
-    today = date.today().isoformat()
+    today = _local_date()
     rows = _query("SELECT token_name, tokens_used, tokens_used_local, tokens_used_frontier FROM budgets WHERE date=?", [today])
     return {
         r["token_name"]: {
@@ -609,6 +692,35 @@ async def api_log_view(request: Request):
             return r.json()
     except Exception as e:
         return {"total": 0, "rows": [], "error": str(e)}
+
+
+# ── ComfyUI-Warteschlange ────────────────────────────────────────────────────────
+# Lesend für alle Rollen (wie Log/Verlauf). ComfyUIs /queue holt der Proxy -- der
+# Dashboard-Container darf gpuhost:8188 nicht direkt ansprechen (Firewall).
+
+@app.get("/comfy-queue", response_class=HTMLResponse)
+async def comfy_queue_view(request: Request):
+    return templates.TemplateResponse("comfy_queue.html", {"request": request})
+
+@app.get("/api/comfy/queue")
+async def api_comfy_queue(request: Request):
+    try:
+        async with httpx.AsyncClient(timeout=8.0, headers=_ADMIN_HEADERS) as client:
+            r = await client.get(f"{PROXY_URL}/admin/comfy/queue",
+                                 params={"finished_limit": 20})
+            if r.status_code != 200:
+                return JSONResponse({"ok": False, "error": f"Proxy antwortet {r.status_code}"},
+                                    status_code=502)
+            data = r.json()
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": f"Proxy nicht erreichbar: {type(e).__name__}"},
+                            status_code=502)
+    # Wer eine Reservierung angelegt hat, sehen nur Admins.
+    if request.session.get("role") != "admin":
+        for res in data.get("reservations") or []:
+            res.pop("created_by", None)
+    data["ok"] = True
+    return data
 
 
 # ── Chargeback / cost-allocation view ────────────────────────────────────────────
@@ -783,7 +895,7 @@ async def api_admin_test_ollama():
 
 @app.get("/api/stats/summary")
 async def stats_summary(days: int = 7):
-    since = (date.today() - timedelta(days=days)).isoformat()
+    since = _local_date(days_ago=days)
     rows = _query("""
         SELECT COUNT(*) as requests, SUM(total_tokens) as tokens,
                AVG(tokens_per_second) as avg_tps, SUM(gaming_blocked) as gaming_blocks,
@@ -880,6 +992,28 @@ async def proxy_ollama_unlock():
         async with httpx.AsyncClient(timeout=5.0, headers=_ADMIN_HEADERS) as client:
             r = await client.post(f"{PROXY_URL}/maintenance/ollama-unlock")
             return r.json()
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+@app.post("/api/proxy/maintenance/comfyui-start")
+async def proxy_comfyui_start():
+    # Kaltstart auf dem GPU-Host dauert bis zu start_timeout_s (Default 180s).
+    from fastapi.responses import JSONResponse
+    try:
+        async with httpx.AsyncClient(timeout=200.0, headers=_ADMIN_HEADERS) as client:
+            r = await client.post(f"{PROXY_URL}/maintenance/comfyui-start")
+            return JSONResponse(r.json(), status_code=r.status_code)
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+@app.post("/api/proxy/maintenance/comfyui-stop")
+async def proxy_comfyui_stop(force: bool = False):
+    # Status durchreichen: 409 = rendert gerade, die UI fragt dann nach force.
+    from fastapi.responses import JSONResponse
+    try:
+        async with httpx.AsyncClient(timeout=40.0, headers=_ADMIN_HEADERS) as client:
+            r = await client.post(f"{PROXY_URL}/maintenance/comfyui-stop", params={"force": str(force).lower()})
+            return JSONResponse(r.json(), status_code=r.status_code)
     except Exception as e:
         return {"ok": False, "error": str(e)}
 

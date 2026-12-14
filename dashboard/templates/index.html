@@ -8,6 +8,11 @@
        style="background:#f38ba8;color:#1e1e2e;">
     🎮 GAMING MODE — LLM-Anfragen werden geblockt
   </div>
+  <div id="comfy-badge" class="card flex items-center gap-2 p-3 flex-none text-sm"
+       title="ComfyUI auf dem GPU-Host — startet bei Bedarf, wird nach Leerlauf entladen">
+    <span class="font-semibold text-[#b4befe]">🎨 ComfyUI:</span>
+    <span id="comfy-badge-text" class="text-[#7f849c]">…</span>
+  </div>
   {% if role == 'admin' %}
   <div class="card flex items-center gap-3 p-3 flex-none ml-auto">
     <span class="text-sm font-semibold text-[#b4befe]">Gaming Mode:</span>
@@ -26,6 +31,7 @@
     <div class="text-[#7f849c] text-xs mb-1">GPU #0 Auslastung</div>
     <div id="gpu0-load" class="text-2xl font-bold text-[#cba6f7]">—</div>
     <div class="progress-bar mt-2"><div id="gpu0-load-bar" class="progress-fill bg-[#cba6f7]" style="width:0%"></div></div>
+    <div id="gpu0-thermal" class="text-xs text-[#7f849c] mt-1">—</div>
   </div>
   <div class="card text-center">
     <div class="text-[#7f849c] text-xs mb-1">VRAM #0</div>
@@ -37,6 +43,7 @@
     <div class="text-[#7f849c] text-xs mb-1">GPU #1 Auslastung</div>
     <div id="gpu1-load" class="text-2xl font-bold text-[#cba6f7]">—</div>
     <div class="progress-bar mt-2"><div id="gpu1-load-bar" class="progress-fill bg-[#cba6f7]" style="width:0%"></div></div>
+    <div id="gpu1-thermal" class="text-xs text-[#7f849c] mt-1">—</div>
   </div>
   <div class="card text-center">
     <div class="text-[#7f849c] text-xs mb-1">VRAM #1</div>
@@ -48,6 +55,7 @@
     <div class="text-[#7f849c] text-xs mb-1">CPU</div>
     <div id="cpu-pct" class="text-2xl font-bold text-[#fab387]">—</div>
     <div class="progress-bar mt-2"><div id="cpu-bar" class="progress-fill bg-[#fab387]" style="width:0%"></div></div>
+    <div id="cpu-thermal" class="text-xs text-[#7f849c] mt-1">—</div>
   </div>
   <div class="card text-center">
     <div class="text-[#7f849c] text-xs mb-1">RAM</div>
@@ -185,6 +193,17 @@ function tempColor(t) {
   return '#a6e3a1';
 }
 
+// Temperatur und Lüfter für eine Karte. Fehlt ein Wert (CPU-Sensoren liefert
+// psutil unter Windows nicht), bleibt er einfach weg statt "0".
+function thermalText(temp, fanPct, fanRpm) {
+  const parts = [];
+  if (temp != null) parts.push(`<span style="color:${tempColor(temp)}">${temp.toFixed(0)}°C</span>`);
+  // GPU-Lüfter meldet nvidia-smi in %, Mainboard-Lüfter LHM in U/min.
+  if (fanPct != null) parts.push(`Lüfter ${fanPct.toFixed(0)}%`);
+  else if (fanRpm != null) parts.push(`Lüfter ${fanRpm} U/min`);
+  return parts.length ? parts.join(' · ') : '—';
+}
+
 function updateHW(hw) {
   if (!hw || !hw.gpus) return;
   const gpus = hw.gpus;
@@ -197,10 +216,13 @@ function updateHW(hw) {
     const vramAbs  = document.getElementById(`gpu${i}-vram-abs`);
     const loadBar  = document.getElementById(`gpu${i}-load-bar`);
     const vramBar  = document.getElementById(`gpu${i}-vram-bar`);
+    const thermEl  = document.getElementById(`gpu${i}-thermal`);
     if (!g) {
       loadEl.textContent = '—'; vramEl.textContent = '—';
+      if (thermEl) thermEl.textContent = '—';
       continue;
     }
+    if (thermEl) thermEl.innerHTML = thermalText(g.temp_c, g.fan_pct);
     const vp = pct(g.ram_used, g.ram_total);
     loadEl.textContent = g.load_pct.toFixed(0) + '%';
     vramEl.textContent = vp + '%';
@@ -215,6 +237,7 @@ function updateHW(hw) {
   document.getElementById('cpu-pct').textContent = (hw.cpu_pct ?? 0).toFixed(0) + '%';
   document.getElementById('cpu-bar').style.width = (hw.cpu_pct ?? 0) + '%';
   document.getElementById('cpu-bar').style.background = hw.cpu_pct > 85 ? '#f38ba8' : hw.cpu_pct > 60 ? '#fab387' : '#fab387';
+  document.getElementById('cpu-thermal').innerHTML = thermalText(hw.cpu_temp_c, null, hw.cpu_fan_rpm);
 
   const rp = hw.ram_pct ?? 0;
   document.getElementById('ram-pct').textContent = rp.toFixed(0) + '%';
@@ -223,8 +246,12 @@ function updateHW(hw) {
   document.getElementById('ram-abs').textContent = fmtMB(hw.ram_used) + ' / ' + fmtMB(hw.ram_total);
 
   const detail = document.getElementById('hw-detail');
-  let html = `<div>CPU: <b>${hw.cpu_pct?.toFixed(1)}%</b></div>
+  const cpuTherm = thermalText(hw.cpu_temp_c, null, hw.cpu_fan_rpm);
+  let html = `<div>CPU: <b>${hw.cpu_pct?.toFixed(1)}%</b>${cpuTherm !== '—' ? ' &nbsp; ' + cpuTherm : ''}</div>
     <div>RAM: <b>${fmtMB(hw.ram_used)} / ${fmtMB(hw.ram_total)}</b> (${hw.ram_pct?.toFixed(0)}%)</div>`;
+  if ((hw.fans || []).length) {
+    html += `<div>Lüfter: ${hw.fans.map(f => `${f.name} <b>${f.rpm}</b>`).join(' · ')} <span class="text-[#7f849c]">U/min</span></div>`;
+  }
   for (const g of gpus) {
     let pw = '';
     if (g.power_w) {
@@ -237,7 +264,9 @@ function updateHW(hw) {
         }
       }
     }
-    html += `<div style="color:${tempColor(g.temp_c)}">GPU #${g.index}: ${g.load_pct.toFixed(0)}% &nbsp; ${g.temp_c.toFixed(0)}°C${pw}</div>`;
+    const temp = g.temp_c != null ? ` &nbsp; ${g.temp_c.toFixed(0)}°C` : '';
+    const fan  = g.fan_pct != null ? ` &nbsp; Lüfter ${g.fan_pct.toFixed(0)}%` : '';
+    html += `<div style="color:${tempColor(g.temp_c)}">GPU #${g.index}: ${g.load_pct.toFixed(0)}%${temp}${fan}${pw}</div>`;
     html += `<div class="progress-bar"><div class="progress-fill" style="width:${pct(g.ram_used,g.ram_total)}%;background:#89b4fa"></div></div>`;
     html += `<div class="text-[#7f849c] text-xs">${fmt(g.ram_used)} / ${fmt(g.ram_total)} MB VRAM</div>`;
   }
@@ -275,14 +304,14 @@ function updateActive(active) {
 function updateRecent(recent) {
   if (!recent || !recent.length) return;
   const tb = document.getElementById('recent-tbody');
-  document.getElementById('last-req-ts').textContent  = recent[0]?.ts ?? '—';
+  document.getElementById('last-req-ts').textContent  = fmtTs(recent[0]?.ts);
   pushTps(recent[0]?.tokens_per_second ?? 0);
 
   tb.innerHTML = recent.map(r => {
     const sc    = r.status_code;
     const scCol = sc === 200 ? '#a6e3a1' : sc === 503 ? '#fab387' : '#f38ba8';
     return `<tr>
-      <td class="text-[#7f849c]">${r.ts}</td>
+      <td class="text-[#7f849c]">${fmtTs(r.ts)}</td>
       <td>${r.model}</td>
       <td class="text-[#89b4fa]">${r.client_ip}</td>
       <td>${fmt(r.total_tokens ?? (r.prompt_tokens+r.completion_tokens))}</td>
@@ -291,6 +320,27 @@ function updateRecent(recent) {
       <td style="color:${scCol}">${sc}</td>
     </tr>`;
   }).join('');
+}
+
+function updateComfy(c, ollamaLocked) {
+  const el = document.getElementById('comfy-badge-text');
+  if (!el || !c) return;
+  let txt, col;
+  if (!c.running) {
+    txt = 'gestoppt · VRAM frei';
+    col = '#7f849c';
+  } else if (c.busy) {
+    txt = `rendert · ${c.pending} offen`;
+    col = '#f9e2af';
+  } else {
+    const left = (c.idle_unload_s > 0 && c.idle_s !== null) ? Math.max(0, c.idle_unload_s - c.idle_s) : null;
+    txt = left === null ? 'läuft · Queue leer'
+                        : `läuft · entlädt in ${left >= 60 ? Math.ceil(left / 60) + ' min' : left + ' s'}`;
+    col = '#89b4fa';
+  }
+  if (c.running && ollamaLocked) txt += ' · Ollama gesperrt';
+  el.textContent = txt;
+  el.style.color = col;
 }
 
 // SSE connection
@@ -303,6 +353,7 @@ evtSrc.onmessage = (e) => {
       const overrideSelect = document.getElementById('gaming-override-select');
       if (overrideSelect) overrideSelect.value = data.gaming_override;
     }
+    updateComfy(data.comfyui, data.ollama_locked);
     updateHW(data.hw);
     updateModels(data.models);
     if (data.recent) updateRecent(data.recent);

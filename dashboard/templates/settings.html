@@ -71,13 +71,34 @@
                     bewusst nicht und werden hart mit 503 blockiert, auch wenn der Client
                     Frontier-Fallback konfiguriert hat &mdash; Ollama-Lock ist eine gezielte
                     Sperre, kein Ausfall. Der Zustand übersteht einen Neustart des Proxys. Wird
-                    außerdem automatisch gesetzt, solange ComfyUIs Queue nicht leer ist &mdash;
-                    der Schalter hier überschreibt das jederzeit manuell.
+                    außerdem automatisch gesetzt, solange ComfyUI läuft, und beim Entladen von
+                    ComfyUI wieder aufgehoben &mdash; ein hier manuell gesetzter Lock bleibt stehen.
                 </p>
                 <p class="text-xs mt-2" id="ollama-lock-status">Status wird geladen…</p>
             </div>
             <div class="text-right">
                 <button id="ollama-lock-btn" onclick="toggleOllamaLock()" class="px-4 py-2 rounded text-sm font-bold transition">
+                    …
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ComfyUI -->
+    <div class="card max-w-2xl mt-4">
+        <div class="flex justify-between items-center gap-4">
+            <div>
+                <h3 class="font-bold text-[#cdd6f4]">🎨 ComfyUI (auf dem GPU-Host)</h3>
+                <p class="text-sm text-[#7f849c] mt-1">
+                    Startet automatisch mit der ersten Anfrage an Port 18189 und sperrt dabei Ollama.
+                    Nach <span id="comfy-idle-cfg">…</span> ohne Render wird ComfyUI komplett beendet
+                    &mdash; das VRAM ist dann frei und Ollama wieder offen. Hier lässt es sich auch
+                    manuell starten oder beenden.
+                </p>
+                <p class="text-xs mt-2" id="comfy-status">Status wird geladen…</p>
+            </div>
+            <div class="text-right">
+                <button id="comfy-btn" onclick="toggleComfy()" class="px-4 py-2 rounded text-sm font-bold transition">
                     …
                 </button>
             </div>
@@ -461,7 +482,7 @@ function renderOllamaLockState(locked, auto) {
     const btn = document.getElementById('ollama-lock-btn');
     if (locked) {
         statusEl.textContent = auto
-            ? '🔒 Gesperrt (automatisch, ComfyUI-Queue aktiv) — lokale Ollama-Modelle sind nicht erreichbar.'
+            ? '🔒 Gesperrt (automatisch, ComfyUI läuft) — lokale Ollama-Modelle sind nicht erreichbar.'
             : '🔒 Gesperrt (manuell) — lokale Ollama-Modelle sind nicht erreichbar.';
         statusEl.className = 'text-xs mt-2 text-[#f38ba8]';
         btn.textContent = 'Entsperren';
@@ -479,9 +500,71 @@ async function fetchOllamaLockStatus() {
         const r = await fetch('/api/proxy/health');
         const data = await r.json();
         renderOllamaLockState(!!data.ollama_locked, !!data.ollama_lock_auto);
+        renderComfyState(data.comfyui);
     } catch(e) {
         console.error("Failed to load ollama-lock status", e);
         document.getElementById('ollama-lock-status').textContent = 'Status nicht verfügbar.';
+        document.getElementById('comfy-status').textContent = 'Status nicht verfügbar.';
+    }
+}
+
+// ── ComfyUI Logic ────────────────────────────────────────────────────────────
+function _fmtDuration(s) {
+    return s >= 60 ? `${Math.floor(s / 60)} min ${s % 60 ? (s % 60) + ' s' : ''}`.trim() : `${s} s`;
+}
+
+function renderComfyState(c) {
+    const statusEl = document.getElementById('comfy-status');
+    const btn = document.getElementById('comfy-btn');
+    if (!c) { statusEl.textContent = 'Status nicht verfügbar.'; return; }
+    document.getElementById('comfy-idle-cfg').textContent =
+        c.idle_unload_s > 0 ? _fmtDuration(c.idle_unload_s) : 'nie (Idle-Unload aus)';
+    btn.dataset.running = c.running ? '1' : '';
+    if (c.running) {
+        let txt = c.busy ? `▶ Rendert — ${c.pending} Auftrag/Aufträge offen.` : '▶ Läuft, Queue leer.';
+        if (!c.busy && c.idle_unload_s > 0 && c.idle_s !== null) {
+            txt += ` Wird in ${_fmtDuration(Math.max(0, c.idle_unload_s - c.idle_s))} entladen.`;
+        }
+        statusEl.textContent = txt;
+        statusEl.className = 'text-xs mt-2 text-[#f9e2af]';
+        btn.textContent = 'Beenden (VRAM freigeben)';
+        btn.className = 'bg-[#f38ba8] text-[#1e1e2e] px-4 py-2 rounded text-sm font-bold hover:bg-[#eba0ac] transition';
+    } else {
+        statusEl.textContent = c.autostart
+            ? '⏹ Gestoppt — startet bei der nächsten Anfrage automatisch.'
+            : '⏹ Gestoppt — Autostart ist deaktiviert.';
+        statusEl.className = 'text-xs mt-2 text-[#a6e3a1]';
+        btn.textContent = 'Jetzt starten';
+        btn.className = 'bg-[#89b4fa] text-[#1e1e2e] px-4 py-2 rounded text-sm font-bold hover:bg-[#74c7ec] transition';
+    }
+}
+
+// Countdown bis zum Idle-Unload und Autostart-Wechsel sichtbar halten.
+setInterval(() => { if (!document.hidden) fetchOllamaLockStatus(); }, 10000);
+
+async function toggleComfy() {
+    const btn = document.getElementById('comfy-btn');
+    const running = !!btn.dataset.running;
+    let path = running ? 'comfyui-stop' : 'comfyui-start';
+    btn.disabled = true;
+    if (!running) btn.textContent = 'Startet… (bis zu 3 min)';
+    try {
+        let r = await fetch(`/api/proxy/maintenance/${path}`, {method: 'POST'});
+        let data = await r.json();
+        if (r.status === 409 && confirm('ComfyUI rendert gerade. Trotzdem beenden? Laufende Renders gehen verloren.')) {
+            r = await fetch(`/api/proxy/maintenance/comfyui-stop?force=true`, {method: 'POST'});
+            data = await r.json();
+        }
+        if (data.ok) {
+            fetchAdminActions();
+        } else if (r.status !== 409) {
+            alert('Fehler: ' + (data.error || JSON.stringify(data.detail || data)));
+        }
+    } catch(e) {
+        alert('Netzwerkfehler beim Schalten von ComfyUI');
+    } finally {
+        btn.disabled = false;
+        fetchOllamaLockStatus();
     }
 }
 
@@ -626,7 +709,7 @@ async function fetchAdminActions() {
         }
         tbody.innerHTML = actions.map(a => `
             <tr class="border-t border-[#313244]">
-                <td class="py-1 pr-4 text-[#7f849c] whitespace-nowrap">${escHtml(a.ts)}</td>
+                <td class="py-1 pr-4 text-[#7f849c] whitespace-nowrap">${escHtml(fmtTs(a.ts))}</td>
                 <td class="py-1 pr-4 font-bold text-[#cdd6f4]">${escHtml(a.action)}</td>
                 <td class="py-1 pr-4 ${a.source === 'auto' ? 'text-[#94e2d5]' : 'text-[#89b4fa]'}">${escHtml(a.source)}</td>
                 <td class="py-1 pr-4 text-[#7f849c]">${escHtml(a.client_ip || '—')}</td>

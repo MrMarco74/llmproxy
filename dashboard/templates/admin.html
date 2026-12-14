@@ -235,6 +235,28 @@
             </div>
         </div>
         
+        <div class="mb-4">
+            <div class="flex items-center gap-2">
+                <input type="checkbox" id="client-bypass-router" class="form-checkbox text-[#89b4fa]">
+                <label for="client-bypass-router" class="text-sm font-bold text-[#cdd6f4]">Auto-Router umgehen</label>
+            </div>
+            <p class="text-xs text-[#7f849c] mt-1 pl-6">Exakt das angefragte Modell nutzen (f&uuml;r Benchmarks/Tests wie llmbenchy, promptfoo).</p>
+        </div>
+
+        <div class="mb-4">
+            <div class="flex items-center gap-2">
+                <input type="checkbox" id="client-logging" class="form-checkbox text-[#89b4fa]">
+                <label for="client-logging" class="text-sm font-bold text-[#cdd6f4]">Inhalte loggen</label>
+            </div>
+            <p class="text-xs text-[#7f849c] mt-1 pl-6">Aus: Prompt-, Antwort- und Denktext dieses Clients werden nicht gespeichert (auch nicht in Fehlern, Safeguard-Ereignissen und audit.log/Splunk). Tokens, Dauer und Status bleiben f&uuml;r Limits und Chargeback.</p>
+        </div>
+
+        <div class="mb-4">
+            <label for="client-gpu-wait" class="text-sm font-bold text-[#cdd6f4]">GPU-Wartezeit (s)</label>
+            <input type="number" id="client-gpu-wait" min="0" step="1" placeholder="0" class="ml-2 w-28 bg-[#11111b] border border-[#313244] rounded p-1 text-[#cdd6f4] text-sm">
+            <p class="text-xs text-[#7f849c] mt-1">So lange warten LLM-Anfragen, w&auml;hrend ComfyUI die GPU h&auml;lt, statt 503. 0 = aus. Kleiner als das Timeout des Clients w&auml;hlen.</p>
+        </div>
+
         <div class="mb-6 flex items-center gap-2">
             <input type="checkbox" id="client-blocked" class="form-checkbox text-[#f38ba8]">
             <label class="text-sm">Block Client</label>
@@ -248,6 +270,25 @@
 </div>
 
 
+<!-- Log-Analyse pro Client (lokales Modell) -->
+<div id="analyze-modal" class="hidden fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+    <div class="bg-[#1e1e2e] border border-[#313244] rounded-lg p-6 w-full max-w-3xl max-h-[90vh] overflow-auto">
+        <h3 class="text-lg font-bold mb-1">Log-Analyse: <span id="analyze-client" class="font-mono text-[#89b4fa]"></span></h3>
+        <p class="text-xs text-[#7f849c] mb-4">Ein lokales Modell durchsucht nur die gespeicherten Einträge dieses Clients. Nichts geht in die Cloud, die Analyse selbst wird nicht geloggt.</p>
+        <textarea id="analyze-question" rows="2" placeholder="z. B. Wann ging es um Zertifikate? / Welche Anfragen enthielten Passwörter?" class="w-full bg-[#11111b] border border-[#313244] rounded p-2 text-sm text-[#cdd6f4] mb-3"></textarea>
+        <div class="flex flex-wrap items-center gap-3 mb-4 text-sm">
+            <select id="analyze-mode" class="bg-[#11111b] border border-[#313244] rounded p-1 text-[#cdd6f4]">
+                <option value="nlp">NLP-Suche (Modell sucht Begriffe)</option>
+                <option value="text">Freitext (exakter Begriff)</option>
+            </select>
+            <label>von <input type="date" id="analyze-from" class="bg-[#11111b] border border-[#313244] rounded p-1 text-[#cdd6f4]"></label>
+            <label>bis <input type="date" id="analyze-to" class="bg-[#11111b] border border-[#313244] rounded p-1 text-[#cdd6f4]"></label>
+            <button id="analyze-run" onclick="runAnalyze()" class="ml-auto px-4 py-1.5 rounded bg-[#a6e3a1] text-[#1e1e2e] font-bold hover:bg-[#94e2d5] disabled:opacity-50">Suchen</button>
+            <button onclick="closeAnalyzeModal()" class="px-4 py-1.5 rounded bg-[#313244] hover:bg-[#45475a] text-white">Schließen</button>
+        </div>
+        <div id="analyze-result"></div>
+    </div>
+</div>
 {% endblock %}
 
 {% block scripts %}
@@ -317,7 +358,10 @@ function renderClientsTable(clients, usage) {
         `;
         const limitStr = `<span class="text-[#a6e3a1]">${limLStr}</span> | <span class="text-[#f9e2af]">${limFStr}</span>`;
         const modelsStr = Array.isArray(cfg.models) ? cfg.models.join(', ') : cfg.models;
-        const frontierBadge = cfg.frontier_allowed ? '<span class="badge-ok text-xs ml-2">Frontier</span>' : '';
+        const frontierBadge = (cfg.frontier_allowed ? '<span class="badge-ok text-xs ml-2">Frontier</span>' : '')
+            + (cfg.bypass_router ? '<span class="badge-ok text-xs ml-2" title="Auto-Router umgangen">Kein Router</span>' : '')
+            + (cfg.logging === false ? '<span class="badge-gaming text-xs ml-2" title="Prompt-/Antworttext wird nicht gespeichert">Kein Log</span>' : '')
+            + (cfg.gpu_wait_s > 0 ? `<span class="badge-ok text-xs ml-2" title="Wartet auf die GPU statt 503">GPU ${Number(cfg.gpu_wait_s)} s</span>` : '');
         const statusHTML = cfg.blocked ? '<span class="badge-gaming">Blocked</span>' : '<span class="badge-ok">Active</span>';
         
         
@@ -338,6 +382,8 @@ function renderClientsTable(clients, usage) {
             <td>${statusHTML}</td>
             <td>
                 <button onclick="openClientModal('${ip}')" class="text-[#89b4fa] hover:underline mr-2">Edit</button>
+                <button onclick="openAnalyzeModal('${ip}')" class="text-[#a6e3a1] hover:underline mr-2" title="Logs dieses Clients mit lokalem Modell durchsuchen">Analyse</button>
+                <button onclick="deleteClientLogs('${ip}')" class="text-[#fab387] hover:underline mr-2" title="Alle Logeinträge dieses Clients löschen">Logs löschen</button>
                 <button onclick="deleteClient('${ip}')" class="text-[#f38ba8] hover:underline">Delete</button>
             </td>
         </tr>`;
@@ -395,6 +441,9 @@ function openClientModal(ip = '') {
         }
         
         document.getElementById('client-blocked').checked = clientsData[ip].blocked;
+        document.getElementById('client-bypass-router').checked = clientsData[ip].bypass_router === true;
+        document.getElementById('client-gpu-wait').value = clientsData[ip].gpu_wait_s || '';
+        document.getElementById('client-logging').checked = clientsData[ip].logging !== false;
     } else {
         document.getElementById('client-ip').value = '';
         document.getElementById('client-ip').disabled = false;
@@ -413,6 +462,9 @@ function openClientModal(ip = '') {
         toggleFrontierSelection(true, true);
         
         document.getElementById('client-blocked').checked = false;
+        document.getElementById('client-bypass-router').checked = false;
+        document.getElementById('client-gpu-wait').value = '';
+        document.getElementById('client-logging').checked = true;
     }
     
     modal.classList.remove('hidden');
@@ -437,7 +489,16 @@ async function saveClient() {
     const fModelsRaw = document.getElementById('client-frontier-text').value.trim();
     const frontierModels = fModelsRaw === '*' ? '*' : fModelsRaw.split(',').map(s=>s.trim()).filter(s=>s);
     
-    clientsData[ip] = { limit_local, limit_frontier, models, blocked, frontier_allowed: frontierAllowed, frontier_models: frontierModels };
+    const bypassRouter = document.getElementById('client-bypass-router').checked;
+
+    // Bestehenden Eintrag als Basis nehmen: Schluessel ohne Formularfeld
+    // (z.B. token) duerfen beim Speichern nicht verloren gehen.
+    const entry = { ...(clientsData[ip] || {}), limit_local, limit_frontier, models, blocked, frontier_allowed: frontierAllowed, frontier_models: frontierModels };
+    if (bypassRouter) entry.bypass_router = true; else delete entry.bypass_router;
+    const gpuWait = parseInt(document.getElementById('client-gpu-wait').value) || 0;
+    if (gpuWait > 0) entry.gpu_wait_s = gpuWait; else delete entry.gpu_wait_s;
+    if (document.getElementById('client-logging').checked) delete entry.logging; else entry.logging = false;
+    clientsData[ip] = entry;
     
     try {
         const res = await fetch('/api/admin/clients', {
@@ -465,6 +526,76 @@ async function deleteClient(ip) {
         });
         if(res.ok) fetchClients();
     } catch(e) {}
+}
+
+async function deleteClientLogs(ip) {
+    const typed = prompt(`Alle Logeinträge von "${ip}" endgültig löschen?\n` +
+        `(Requests inkl. Prompt-/Antworttext, Fehler, Safeguard-Ereignisse, Profil, abgeschlossene ComfyUI-Aufträge. ` +
+        `Tageszähler für Limits bleiben.)\n\nZum Bestätigen den Clientnamen eintippen:`);
+    if (typed === null) return;
+    if (typed !== ip) { alert('Name stimmt nicht überein — nichts gelöscht.'); return; }
+    try {
+        const res = await fetch(`/api/admin/clients/${encodeURIComponent(ip)}/logs/delete`, {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({confirm: ip})
+        });
+        const data = await res.json();
+        if (data.ok) {
+            const d = data.deleted || {};
+            alert(`Gelöscht für ${ip}:\n` + Object.entries(d).map(([t, n]) => `${t}: ${n}`).join('\n'));
+            fetchClients();
+        } else alert('Löschen fehlgeschlagen: ' + (data.error || data.detail || res.status));
+    } catch (e) { alert('Fehler beim Löschen: ' + e); }
+}
+
+let analyzeClient = '';
+function openAnalyzeModal(ip) {
+    analyzeClient = ip;
+    document.getElementById('analyze-client').textContent = ip;
+    document.getElementById('analyze-result').innerHTML = '';
+    document.getElementById('analyze-modal').classList.remove('hidden');
+    document.getElementById('analyze-question').focus();
+}
+function closeAnalyzeModal() { document.getElementById('analyze-modal').classList.add('hidden'); }
+
+function fmtAnswer(text) {
+    return escHtml(text).replace(/#(\d+)/g, '<a href="/log?id=$1" target="_blank" class="text-[#89b4fa] hover:underline">#$1</a>')
+        .replace(/\n/g, '<br>');
+}
+
+async function runAnalyze() {
+    const question = document.getElementById('analyze-question').value.trim();
+    if (!question) return;
+    const out = document.getElementById('analyze-result');
+    const btn = document.getElementById('analyze-run');
+    btn.disabled = true;
+    out.innerHTML = '<p class="text-sm text-[#7f849c]">Lokales Modell sucht &hellip; (kann bis zu ein paar Minuten dauern)</p>';
+    try {
+        const res = await fetch('/api/admin/log-analyze', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                token_name: analyzeClient, question,
+                mode: document.getElementById('analyze-mode').value,
+                date_from: document.getElementById('analyze-from').value,
+                date_to: document.getElementById('analyze-to').value,
+            })
+        });
+        const d = await res.json();
+        if (!d.ok) { out.innerHTML = `<p class="text-sm text-[#f38ba8]">${escHtml(d.error || d.detail || 'Fehler')}</p>`; return; }
+        const cited = new Set(d.cited_ids || []);
+        const rows = (d.candidates || []).filter(c => cited.size === 0 || cited.has(c.id)).map(c =>
+            `<tr><td class="p-1 font-mono"><a href="/log?id=${c.id}" target="_blank" class="text-[#89b4fa] hover:underline">#${c.id}</a></td>` +
+            `<td class="p-1 whitespace-nowrap">${escHtml(c.ts || '')}</td><td class="p-1">${escHtml(c.model || '')}</td>` +
+            `<td class="p-1 text-[#a6adc8]">${escHtml(c.snippet || '')}</td></tr>`).join('');
+        out.innerHTML =
+            `<div class="text-xs text-[#7f849c] mb-2">Modell ${escHtml(d.model)} · Suchbegriffe: ${escHtml((d.keywords || []).join(', '))} · ` +
+            `${d.used} von ${d.candidate_count} Treffern gelesen${d.fallback_recent ? ' · <span class="text-[#fab387]">keine Treffer, jüngste Einträge gelesen</span>' : ''}</div>` +
+            `<div class="bg-[#11111b] border border-[#313244] rounded p-3 text-sm mb-3">${fmtAnswer(d.answer || '')}</div>` +
+            (rows ? `<div class="text-xs font-bold mb-1">${cited.size ? 'Zitierte Einträge' : 'Gelesene Einträge'}</div>` +
+                    `<div class="max-h-64 overflow-auto"><table class="w-full text-xs">${rows}</table></div>` : '');
+    } catch (e) {
+        out.innerHTML = `<p class="text-sm text-[#f38ba8]">Fehler: ${escHtml(String(e))}</p>`;
+    } finally { btn.disabled = false; }
 }
 
 function genToken() {

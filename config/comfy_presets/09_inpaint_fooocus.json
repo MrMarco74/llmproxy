@@ -1,0 +1,264 @@
+{
+  "1": {
+    "class_type": "CheckpointLoaderSimple",
+    "inputs": {
+      "ckpt_name": "ponyDiffusionV6XL.safetensors"
+    },
+    "_meta": {
+      "title": "Checkpoint"
+    }
+  },
+  "2": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "Marco.jpeg"
+    },
+    "_meta": {
+      "title": "Bild + Maske"
+    }
+  },
+  "3": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "score_9, score_8_up, score_7_up, source_photo, 1girl, solo, nude, large breasts, detailed skin texture, lying on bed, bedroom, soft window light, looking at viewer, detailed face, detailed eyes",
+      "clip": [
+        "1",
+        1
+      ]
+    },
+    "_meta": {
+      "title": "Was hinein soll"
+    }
+  },
+  "4": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "score_6, score_5, score_4, source_cartoon, source_anime, embedding:zPDXL3, embedding:Stable_Yogis_PDXL_Negatives-neg, embedding:Stable_Yogis_Anatomy_Negatives-neg, worst quality, low quality, watermark, text, signature, bad hands, extra fingers, missing fingers, deformed, mutated",
+      "clip": [
+        "1",
+        1
+      ]
+    },
+    "_meta": {
+      "title": "Prompt negativ"
+    }
+  },
+  "5": {
+    "class_type": "GetImageSize",
+    "inputs": {
+      "image": [
+        "2",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Bildgroesse"
+    }
+  },
+  "6": {
+    "class_type": "ResizeMask",
+    "inputs": {
+      "mask": [
+        "2",
+        1
+      ],
+      "width": [
+        "5",
+        0
+      ],
+      "height": [
+        "5",
+        1
+      ],
+      "keep_proportions": false,
+      "upscale_method": "nearest-exact",
+      "crop": "disabled"
+    },
+    "_meta": {
+      "title": "Maske auf Bildgroesse"
+    }
+  },
+  "7": {
+    "class_type": "INPAINT_ExpandMask",
+    "inputs": {
+      "mask": [
+        "6",
+        0
+      ],
+      "grow": 16,
+      "blur": 8,
+      "blur_type": "gaussian"
+    },
+    "_meta": {
+      "title": "Maske weiten"
+    }
+  },
+  "8": {
+    "class_type": "INPAINT_LoadInpaintModel",
+    "inputs": {
+      "model_name": "big-lama.pt"
+    },
+    "_meta": {
+      "title": "LaMa"
+    }
+  },
+  "9": {
+    "class_type": "INPAINT_InpaintWithModel",
+    "inputs": {
+      "inpaint_model": [
+        "8",
+        0
+      ],
+      "image": [
+        "2",
+        0
+      ],
+      "mask": [
+        "7",
+        0
+      ],
+      "seed": 123456789
+    },
+    "_meta": {
+      "title": "LaMa-Vorfuellung"
+    }
+  },
+  "10": {
+    "class_type": "INPAINT_VAEEncodeInpaintConditioning",
+    "inputs": {
+      "positive": [
+        "3",
+        0
+      ],
+      "negative": [
+        "4",
+        0
+      ],
+      "vae": [
+        "1",
+        2
+      ],
+      "pixels": [
+        "9",
+        0
+      ],
+      "mask": [
+        "7",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Inpaint-Conditioning"
+    }
+  },
+  "11": {
+    "class_type": "INPAINT_LoadFooocusInpaint",
+    "inputs": {
+      "head": "fooocus_inpaint_head.pth",
+      "patch": "inpaint_v26.fooocus.patch"
+    },
+    "_meta": {
+      "title": "Fooocus-Inpaint-Patch"
+    }
+  },
+  "12": {
+    "class_type": "INPAINT_ApplyFooocusInpaint",
+    "inputs": {
+      "model": [
+        "1",
+        0
+      ],
+      "patch": [
+        "11",
+        0
+      ],
+      "latent": [
+        "10",
+        2
+      ]
+    },
+    "_meta": {
+      "title": "Patch anwenden"
+    }
+  },
+  "13": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "12",
+        0
+      ],
+      "seed": 123456789,
+      "steps": 25,
+      "cfg": 7.0,
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "positive": [
+        "10",
+        0
+      ],
+      "negative": [
+        "10",
+        1
+      ],
+      "latent_image": [
+        "10",
+        2
+      ],
+      "denoise": 1.0
+    },
+    "_meta": {
+      "title": "Sampler"
+    }
+  },
+  "14": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "13",
+        0
+      ],
+      "vae": [
+        "1",
+        2
+      ]
+    },
+    "_meta": {
+      "title": "Decode"
+    }
+  },
+  "15": {
+    "class_type": "INPAINT_ColorMatch",
+    "inputs": {
+      "target": [
+        "14",
+        0
+      ],
+      "reference": [
+        "2",
+        0
+      ],
+      "strength": 1.0,
+      "exclude_mask": [
+        "7",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Farbe angleichen"
+    }
+  },
+  "16": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "15",
+        0
+      ],
+      "filename_prefix": "nsfw/%year%-%month%-%day%/09_inpaint"
+    },
+    "_meta": {
+      "title": "Speichern"
+    }
+  }
+}

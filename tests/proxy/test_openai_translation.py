@@ -283,3 +283,84 @@ def test_openai_response_to_native_parses_string_tool_call_arguments(llmproxy_mo
 def test_openai_response_to_native_no_choices_returns_empty_message(llmproxy_module):
     out = llmproxy_module._openai_response_to_native({"choices": []}, "m")
     assert out["message"]["content"] == ""
+
+
+# ── response_format -> Ollama `format` ───────────────────────────────────
+#
+# OpenAI's structured-output field has no counterpart in Ollama's native chat
+# API, so it has to be translated. Until this was added the field was accepted
+# and silently dropped: the request succeeded, the model answered in whatever
+# shape it liked, and nothing anywhere reported that the schema had been
+# ignored. That is the worst possible failure mode for a proxy -- a caller
+# cannot tell a constrained response from an unconstrained one.
+
+def test_response_format_json_schema_becomes_native_format(llmproxy_module):
+    schema = {
+        "type": "object",
+        "properties": {"posture": {"type": "string", "enum": ["swarm", "dormant"]}},
+        "required": ["posture"],
+    }
+    body = {
+        "model": "qwen3:8b",
+        "messages": [{"role": "user", "content": "hi"}],
+        "response_format": {"type": "json_schema",
+                            "json_schema": {"name": "doctrine", "schema": schema}},
+    }
+    native = llmproxy_module._openai_to_native_chat(body)
+    assert native["format"] == schema
+
+
+def test_response_format_json_schema_accepts_a_bare_schema(llmproxy_module):
+    """Some clients put the schema directly under json_schema rather than
+    nesting it under a further "schema" key."""
+    schema = {"type": "object", "properties": {"x": {"type": "integer"}}}
+    body = {"model": "qwen3:8b", "messages": [{"role": "user", "content": "hi"}],
+            "response_format": {"type": "json_schema", "json_schema": schema}}
+    native = llmproxy_module._openai_to_native_chat(body)
+    assert native["format"] == schema
+
+
+def test_response_format_json_object_becomes_format_json(llmproxy_module):
+    body = {"model": "qwen3:8b", "messages": [{"role": "user", "content": "hi"}],
+            "response_format": {"type": "json_object"}}
+    native = llmproxy_module._openai_to_native_chat(body)
+    assert native["format"] == "json"
+
+
+def test_response_format_text_sets_no_format(llmproxy_module):
+    body = {"model": "qwen3:8b", "messages": [{"role": "user", "content": "hi"}],
+            "response_format": {"type": "text"}}
+    native = llmproxy_module._openai_to_native_chat(body)
+    assert "format" not in native
+
+
+def test_absent_response_format_sets_no_format(llmproxy_module):
+    body = {"model": "qwen3:8b", "messages": [{"role": "user", "content": "hi"}]}
+    assert "format" not in llmproxy_module._openai_to_native_chat(body)
+
+
+def test_a_native_format_field_is_passed_through_untouched(llmproxy_module):
+    """A client that already speaks Ollama and posts `format` to the
+    OpenAI-compat endpoint should not have it dropped either."""
+    schema = {"type": "object", "properties": {"y": {"type": "string"}}}
+    body = {"model": "qwen3:8b", "messages": [{"role": "user", "content": "hi"}],
+            "format": schema}
+    assert llmproxy_module._openai_to_native_chat(body)["format"] == schema
+
+
+def test_response_format_wins_over_a_stray_native_format(llmproxy_module):
+    body = {"model": "qwen3:8b", "messages": [{"role": "user", "content": "hi"}],
+            "format": "json",
+            "response_format": {"type": "json_schema",
+                                "json_schema": {"schema": {"type": "object"}}}}
+    assert llmproxy_module._openai_to_native_chat(body)["format"] == {"type": "object"}
+
+
+def test_malformed_response_format_is_ignored_rather_than_crashing(llmproxy_module):
+    for bad in ("nonsense", 42, [], {"type": "json_schema"},
+                {"type": "json_schema", "json_schema": "not-an-object"}):
+        body = {"model": "qwen3:8b", "messages": [{"role": "user", "content": "hi"}],
+                "response_format": bad}
+        native = llmproxy_module._openai_to_native_chat(body)
+        assert native["model"] == "qwen3:8b"
+        assert "format" not in native or native["format"] == "json"

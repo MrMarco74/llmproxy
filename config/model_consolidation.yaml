@@ -1,0 +1,75 @@
+# llmproxy — Modell-Konsolidierung (seit 2026-12-13)
+#
+# Ziel: lokal nur noch zwei Chat-Modelle plus Embeddings.
+#   gemma4:12b-it-qat                 klein, fuer alles: Chat, Klassifikation,
+#                                     Zusammenfassung, Bilder (Vision)
+#   qwen3.6-35b-a3b-abliterated-mtp   gross, unzensiert: Agenten, Geschichten,
+#                                     Textpolitur, Berichte
+#   nomic-embed-text                  Embeddings (bleibt, steht hier nicht)
+#
+# Clients, die einen der alten Namen anfragen, bekommen das Zielmodell. Der
+# angefragte Name steht in requests.routed_from -- so sieht man, wer noch
+# umgestellt werden muss, bevor alte Modelle auf gpuhost geloescht werden.
+#
+# Regeln (proxy/llmproxy.py: _resolve_model_alias):
+#   - Umgeleitet wird nur, wenn das Ziel auf einem Upstream angeboten wird
+#     (Ollama und llama-swap kennen nicht dieselben Namen). Sonst bleibt der
+#     Name unveraendert.
+#   - Clients mit bypass_router (llmbenchy, promptfoo) bekommen immer exakt
+#     ihr Modell.
+#   - Ein Eintrag in der Live-Datei model_aliases.yaml hat Vorrang, ausser sein
+#     Ziel wird gar nicht angeboten.
+#   - Diese Datei wird mit dem Code ausgerollt (nicht nach /opt/llmproxy/
+#     kopiert); Aenderungen wirken nach dem naechsten llmproxy.yml-Lauf.
+
+targets:
+  gemma4:12b-it-qat:
+    # Qwen3-Basisreihe
+    - qwen3:14b
+    - qwen3:8b
+    - qwen3:4b
+    - qwen3:1.7b
+    - qwen3:32b
+    # aeltere Familien (teils gar nicht mehr installiert)
+    - gemma3:12b
+    - llama3.1:8b
+    - llama3.2
+    - llama3.2:latest
+    - llama3
+    - llama3:latest
+    - qwen2.5:14b
+    - qwen2.5-coder:14b
+    - deepseek-r1:14b
+    - deepseek-coder:latest
+    - deepseek-coder-v2:16b
+    - dolphin-llama3:8b
+    - phi4
+    - mistral-nemo
+    - qwen3.5:9b
+    # Vision
+    - llava:13b
+    - moondream
+    - minicpm-v
+  qwen3.6-35b-a3b-abliterated-mtp:
+    - hf.co/KevinJK51/Qwen3.6-12B-IQ-Ultra-Heretic-Uncensored-Thinking-V2-Hightop-GGUF:Q4_K_M
+    - qwen3.6-35b-a3b-abliterated
+    - qwen3.8-27b-hauhau-mtp
+    - qwen3.8-27b-hauhau
+    - qwen3.8-27b-abliterated
+    - qwen3-coder-30b-a3b-abliterated
+    - qwen3:30b-a3b
+    - huihui_ai/qwen3-abliterated:8b
+    - swift-qwen3.8:27b-iq4_xs
+    - qwen3.8:27b
+
+# Bewusst NICHT umgeleitet:
+#   qwen3.5-9b-uncensored:q6_k  ComfyUI-Prompt-Presets: laeuft kurz vor dem
+#                               Render; das 35B wuerde dabei mit ComfyUI um die
+#                               12 GB VRAM konkurrieren. Spaeter pruefen.
+#   gemma4-64k                  dieselben Gewichte wie gemma4:12b-it-qat, nur
+#                               mehr Kontext (stresserbse-Tools).
+#   qwen3.6-35b-uncensored-nolimit:IQ3_M,
+#   qwen3-coder-30b-a3b-abliterated-64k
+#                               Hermes verlangt >= 64k Kontext; das 35B laeuft
+#                               im llama-swap nur mit 32k. Erst umleiten, wenn
+#                               es eine 64k-Variante gibt.

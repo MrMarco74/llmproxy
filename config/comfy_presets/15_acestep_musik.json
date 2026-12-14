@@ -1,0 +1,111 @@
+{
+  "1": {
+    "class_type": "CheckpointLoaderSimple",
+    "inputs": {
+      "ckpt_name": "ace_step_v1_3.5b.safetensors"
+    },
+    "_meta": {
+      "title": "ACE-Step 3.5B"
+    }
+  },
+  "2": {
+    "class_type": "TextEncodeAceStepAudio",
+    "inputs": {
+      "clip": [
+        "1",
+        1
+      ],
+      "tags": "downtempo, trip hop, slow breakbeat, warm analog bass, dusty rhodes piano, vinyl crackle, female vocal chops, moody, intimate, 80 bpm",
+      "lyrics": "",
+      "lyrics_strength": 1.0
+    },
+    "_meta": {
+      "title": "Stil-Tags"
+    }
+  },
+  "3": {
+    "class_type": "TextEncodeAceStepAudio",
+    "inputs": {
+      "clip": [
+        "1",
+        1
+      ],
+      "tags": "harsh, distorted, clipping, noise, off-key",
+      "lyrics": "",
+      "lyrics_strength": 1.0
+    },
+    "_meta": {
+      "title": "negativ"
+    }
+  },
+  "4": {
+    "class_type": "EmptyAceStepLatentAudio",
+    "inputs": {
+      "seconds": 45.0,
+      "batch_size": 1
+    },
+    "_meta": {
+      "title": "45 Sekunden"
+    }
+  },
+  "5": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "1",
+        0
+      ],
+      "seed": 123456789,
+      "steps": 50,
+      "cfg": 5.0,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "positive": [
+        "2",
+        0
+      ],
+      "negative": [
+        "3",
+        0
+      ],
+      "latent_image": [
+        "4",
+        0
+      ],
+      "denoise": 1.0
+    },
+    "_meta": {
+      "title": "Sampler"
+    }
+  },
+  "6": {
+    "class_type": "VAEDecodeAudio",
+    "inputs": {
+      "samples": [
+        "5",
+        0
+      ],
+      "vae": [
+        "1",
+        2
+      ]
+    },
+    "_meta": {
+      "title": "Audio decodieren"
+    }
+  },
+  "7": {
+    "class_type": "SaveAudioMP3",
+    "inputs": {
+      "audio": [
+        "6",
+        0
+      ],
+      "filename_prefix": "nsfw/%year%-%month%-%day%/15_acestep",
+      "quality": "V0"
+    },
+    "_meta": {
+      "title": "MP3 speichern"
+    }
+  }
+}

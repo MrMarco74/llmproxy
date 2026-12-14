@@ -1,0 +1,13 @@
+# Upstream des GPU-Hosts (Instanz 0). Nach aussen bleibt die Ollama-API immer gleich.
+#   type: ollama  - Standard, Ollama auf :11434 (GPU_HOST)
+#   type: llama   - llama-swap (OpenAI-kompatibel); ein lokaler Adapter
+#                   (proxy/llama_adapter.py) uebersetzt die Ollama-API.
+# Rueckfall: type auf ollama setzen, llmproxy neu starten. Beim Wechsel am
+# GPU-Host auch den gpu-agent umstellen: Env GPU_AGENT_LLM_SERVICE=llama-swap.
+type: ollama
+# url: http://gpuhost.internal.example.org:8080   # nur fuer type: llama
+# adapter_port: 11439
+# Zusatz an der letzten User-Nachricht bei think:false (Praefix des Modellnamens).
+# Standard: qwen3 -> "/no_think" (enable_thinking wird von llama.cpp ignoriert).
+# no_think:
+#   qwen3: "/no_think"

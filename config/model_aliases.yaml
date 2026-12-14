@@ -1,0 +1,30 @@
+# llmproxy — Modellnamen-Aliase
+#
+# Bildet Modellnamen, die Clients anfragen, auf tatsächlich vorhandene Modelle
+# ab. Gedacht für Clients, deren Name nicht (mehr) stimmt und die man nicht
+# selbst anfassen kann/will — z.B. ein Cron-Job, dessen Modell umbenannt oder
+# gelöscht wurde. Ohne Alias läuft so ein Client in einen 404, den nur das
+# Proxy-Log sieht.
+#
+# Gilt für /api/chat, /api/generate, /v1/chat/completions, /v1/messages und die
+# Embeddings-Endpunkte. Der ursprünglich angefragte Name wird in der Spalte
+# `routed_from` der requests-Tabelle mitgeschrieben, bleibt also nachvollziehbar.
+#
+# Ketten werden absichtlich nicht verfolgt: ein Alias zeigt immer direkt auf
+# einen echten Modellnamen.
+#
+# Hinweis: Für Frontier-Modelle braucht es hier *keinen* Eintrag, wenn nur der
+# Name beim Provider abweicht — das macht `model_map` bzw. das automatische
+# Entfernen des `models/`-Präfixes in config/frontier.yaml.
+
+aliases:
+  # Der hermes-Cron fragte dieses Modell an; auf dem GPU-Host existiert es nicht
+  # (mehr) → 404 mit fünf Retries, der Job lieferte nichts (07.09.2026).
+  # Ersatz: gleiche Generation, ebenfalls uncensored, und mit 12B passt es
+  # vollständig in die 12 GB der RTX 3080 (das 27B-IQ4_XS tut das nicht und
+  # landet teilweise im RAM).
+  "qwen3.6-35b-uncensored-nolimit:IQ3_M": "hf.co/KevinJK51/Qwen3.6-12B-IQ-Ultra-Heretic-Uncensored-Thinking-V2-Hightop-GGUF:Q4_K_M"
+
+  # Beispiele für weitere Fälle (auskommentiert):
+  # "gpt-4o":            "qwen3:14b"
+  # "llama3.1-8b":       "llama3.1:8b"

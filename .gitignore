@@ -10,3 +10,16 @@ venv/
 .admin_token
 *.egg-info/
 .pytest_cache/
+
+# Automatische Deploy-Snapshots und Hand-Backups. Auf worker liegen davon
+# ~100 Stueck im Arbeitsverzeichnis und machen jedes `git status` unlesbar.
+.backup.*/
+*.bak
+*.bak.*
+*.bak-*
+
+# Laufzeit-Secrets. Liegen untracked neben dem Code -- ohne diesen Eintrag
+# reicht ein einziges `git add -A`, um sie ins Repo zu heben.
+.secret_key
+.chargeback_token
+.dashboard_session_secret

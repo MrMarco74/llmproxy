@@ -1,0 +1,23 @@
+# Rotation für /var/lib/llmproxy/audit.log (JSONL, eine Zeile pro Request —
+# geschrieben von _log_to_splunk in proxy/llmproxy.py über einen
+# WatchedFileHandler).
+#
+# Ohne diese Datei wuchs das Log unbegrenzt (54 MB im September 2026) und
+# enthielt dabei Prompt- und Response-Texte. `copytruncate` ist hier nicht
+# nötig: der WatchedFileHandler erkennt selbst, dass die Datei ersetzt wurde,
+# und öffnet die neue — deshalb auch kein Service-Reload.
+#
+# Nach /etc/logrotate.d/llmproxy deployen (macht die LabControl-Rolle
+# app_llmproxy, siehe auch scripts/install.sh).
+/var/lib/llmproxy/audit.log {
+    daily
+    rotate 14
+    compress
+    delaycompress
+    missingok
+    notifempty
+    # Prompts/Responses stehen drin -> nicht world-readable.
+    create 0640 root adm
+    dateext
+    dateformat -%Y-%m-%d
+}

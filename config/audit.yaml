@@ -4,7 +4,10 @@
 # Fallback-Kandidaten vor. Bewusst kein Frontier-Modell, damit das Audit-Tool
 # selbst nicht zum Tokenverbrauch beiträgt, den es eigentlich senken soll.
 enabled: true
-model: "qwen3:8b"
+model: "gemma4:12b-it-qat"
 upstream: 0            # 0 = OLLAMA_UPSTREAM_0, 1 = OLLAMA_UPSTREAM_1
 max_requests: 300       # Obergrenze der in einen Audit-Lauf einbezogenen Requests
 max_chars_per_text: 600 # Kürzung von prompt_text/response_text pro Request im Audit-Prompt
+# Log-Analyse pro Client (Admin → Clients → "Analyse", POST /admin/log/analyze)
+# analyze_model: "gemma4:12b-it-qat"     # leer = model von oben
+# analyze_max_candidates: 60     # max. SQL-Treffer, die das Modell liest

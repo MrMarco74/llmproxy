@@ -8,3 +8,15 @@ mac: "18:31:BF:B6:18:F1"
 broadcast: "192.168.10.255"
 port: 9
 cooldown_s: 300
+
+# Nachtruhe: in diesem Fenster (lokale Zeit, siehe LLMPROXY_TZ) wird gpuhost NICHT
+# geweckt — der Host soll nachts schlafen. `end` ist exklusiv, ein Fenster über
+# Mitternacht (z.B. start 23:00 / end 07:00) ist erlaubt. Leer lassen oder
+# entfernen schaltet die Nachtruhe ab.
+#
+# Hintergrund: nächtliche Cron-Clients (Container auf dem Proxy-Host) liefen in
+# den schlafenden GPU-Host und lösten zwischen 00 und 03 Uhr regelmässig
+# Wake-Versuche aus.
+quiet_hours:
+  start: "01:00"
+  end:   "07:00"

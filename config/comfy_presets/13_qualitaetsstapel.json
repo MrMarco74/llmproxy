@@ -1,0 +1,224 @@
+{
+  "1": {
+    "class_type": "CheckpointLoaderSimple",
+    "inputs": {
+      "ckpt_name": "ponyDiffusionV6XL.safetensors"
+    },
+    "_meta": {
+      "title": "Checkpoint"
+    }
+  },
+  "2": {
+    "class_type": "FreeU_V2",
+    "inputs": {
+      "model": [
+        "1",
+        0
+      ],
+      "b1": 1.3,
+      "b2": 1.4,
+      "s1": 0.9,
+      "s2": 0.2
+    },
+    "_meta": {
+      "title": "FreeU v2"
+    }
+  },
+  "3": {
+    "class_type": "PerturbedAttentionGuidance",
+    "inputs": {
+      "model": [
+        "2",
+        0
+      ],
+      "scale": 3.0
+    },
+    "_meta": {
+      "title": "Perturbed Attention Guidance"
+    }
+  },
+  "4": {
+    "class_type": "PatchModelAddDownscale",
+    "inputs": {
+      "model": [
+        "3",
+        0
+      ],
+      "block_number": 3,
+      "downscale_factor": 2.0,
+      "start_percent": 0.0,
+      "end_percent": 0.35,
+      "downscale_after_skip": true,
+      "downscale_method": "bicubic",
+      "upscale_method": "bicubic"
+    },
+    "_meta": {
+      "title": "Deep Shrink"
+    }
+  },
+  "5": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "score_9, score_8_up, score_7_up, source_photo, 1girl, solo, nude, large breasts, detailed skin texture, lying on bed, bedroom, soft window light, looking at viewer, detailed face, detailed eyes",
+      "clip": [
+        "1",
+        1
+      ]
+    },
+    "_meta": {
+      "title": "Prompt positiv"
+    }
+  },
+  "6": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "score_6, score_5, score_4, source_cartoon, source_anime, embedding:zPDXL3, embedding:Stable_Yogis_PDXL_Negatives-neg, embedding:Stable_Yogis_Anatomy_Negatives-neg, worst quality, low quality, watermark, text, signature, bad hands, extra fingers, missing fingers, deformed, mutated",
+      "clip": [
+        "1",
+        1
+      ]
+    },
+    "_meta": {
+      "title": "Prompt negativ"
+    }
+  },
+  "7": {
+    "class_type": "EmptyLatentImage",
+    "inputs": {
+      "width": 1216,
+      "height": 1664,
+      "batch_size": 1
+    },
+    "_meta": {
+      "title": "Latent 1216x1664"
+    }
+  },
+  "8": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "4",
+        0
+      ],
+      "seed": 123456789,
+      "steps": 30,
+      "cfg": 5.5,
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "positive": [
+        "5",
+        0
+      ],
+      "negative": [
+        "6",
+        0
+      ],
+      "latent_image": [
+        "7",
+        0
+      ],
+      "denoise": 1.0
+    },
+    "_meta": {
+      "title": "Sampler (CFG 5.5 dank PAG)"
+    }
+  },
+  "9": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "8",
+        0
+      ],
+      "vae": [
+        "1",
+        2
+      ]
+    },
+    "_meta": {
+      "title": "Decode"
+    }
+  },
+  "10": {
+    "class_type": "UltralyticsDetectorProvider",
+    "inputs": {
+      "model_name": "bbox/face_yolov8m.pt"
+    },
+    "_meta": {
+      "title": "Gesichts-Detektor"
+    }
+  },
+  "11": {
+    "class_type": "FaceDetailer",
+    "inputs": {
+      "image": [
+        "9",
+        0
+      ],
+      "model": [
+        "4",
+        0
+      ],
+      "clip": [
+        "1",
+        1
+      ],
+      "vae": [
+        "1",
+        2
+      ],
+      "guide_size": 512.0,
+      "guide_size_for": true,
+      "max_size": 1024.0,
+      "seed": 123456791,
+      "steps": 20,
+      "cfg": 5.5,
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "positive": [
+        "5",
+        0
+      ],
+      "negative": [
+        "6",
+        0
+      ],
+      "denoise": 0.45,
+      "feather": 5,
+      "noise_mask": true,
+      "force_inpaint": true,
+      "bbox_threshold": 0.45,
+      "bbox_dilation": 10,
+      "bbox_crop_factor": 3.0,
+      "sam_detection_hint": "center-1",
+      "sam_dilation": 0,
+      "sam_threshold": 0.93,
+      "sam_bbox_expansion": 0,
+      "sam_mask_hint_threshold": 0.7,
+      "sam_mask_hint_use_negative": "False",
+      "drop_size": 10,
+      "bbox_detector": [
+        "10",
+        0
+      ],
+      "wildcard": "",
+      "cycle": 1
+    },
+    "_meta": {
+      "title": "FaceDetailer"
+    }
+  },
+  "12": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "11",
+        0
+      ],
+      "filename_prefix": "nsfw/%year%-%month%-%day%/13_pony_freeu-pag-deepshrink"
+    },
+    "_meta": {
+      "title": "Speichern"
+    }
+  }
+}

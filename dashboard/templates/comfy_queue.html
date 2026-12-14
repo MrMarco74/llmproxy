@@ -1,0 +1,263 @@
+{% extends "base.html" %}
+{% block title %}ComfyUI-Warteschlange — llmproxy{% endblock %}
+
+{% block content %}
+<div class="flex items-center gap-4 mb-6">
+  <h1 class="text-xl font-bold text-[#b4befe]">ComfyUI-Warteschlange</h1>
+  <span id="cq-state" class="text-xs px-2 py-1 rounded bg-[#313244] text-[#a6adc8]">…</span>
+  <span id="cq-updated" class="ml-auto text-xs text-[#7f849c]"></span>
+</div>
+
+<div id="cq-error" class="card mb-4 text-sm text-[#f38ba8]" style="display:none"></div>
+
+<div id="cq-diff" class="card mb-4 text-sm" style="display:none"></div>
+
+<div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+  <div class="card">
+    <h2 class="font-semibold text-[#b4befe] mb-3">ComfyUI live</h2>
+    <dl id="cq-live" class="grid grid-cols-2 gap-y-1 text-sm"></dl>
+  </div>
+  <div class="card">
+    <h2 class="font-semibold text-[#b4befe] mb-3">GPU-Reservierungen</h2>
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-sm">
+        <thead><tr><th>Name</th><th>Art</th><th>Zweck</th><th>bis</th><th class="cq-admin">angelegt von</th></tr></thead>
+        <tbody id="cq-res"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="card mb-4">
+  <h2 class="font-semibold text-[#b4befe] mb-1">ComfyUI-Queue <span class="text-xs text-[#7f849c] font-normal">(Ist-Zustand: was ComfyUI gerade rechnet und wartend hält)</span></h2>
+  <p class="text-xs text-[#7f849c] mb-3">Live aus ComfyUIs <code>/queue</code>, alle Aufträge, auch solche an llmproxy vorbei (ComfyUI-Oberfläche).
+    Nur im Speicher: Ein ComfyUI-Neustart leert sie. Spalte <em>Abgleich</em> vergleicht mit der Liste darunter.</p>
+  <div class="overflow-x-auto">
+    <table class="w-full text-left text-sm">
+      <thead><tr><th>Stand</th><th>#</th><th>prompt_id</th><th>Client</th><th>Quelle</th><th>eingereicht</th><th>wartet seit</th><th>Workflow</th><th>Neu eingereicht</th><th>Abgleich</th></tr></thead>
+      <tbody id="cq-queue"></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card mb-4">
+  <h2 class="font-semibold text-[#b4befe] mb-1">Offene Aufträge <span class="text-xs text-[#7f849c] font-normal">(Soll-Zustand: was llmproxy zugesagt hat, comfy_jobs, alle Tokens)</span></h2>
+  <p class="text-xs text-[#7f849c] mb-3">Jeder per llmproxy <code>/prompt</code> eingereichte Auftrag, dauerhaft gespeichert. Fehlt einer in ComfyUI
+    (Neustart, gpu-wachter), reicht llmproxy ihn mit derselben ID neu ein, höchstens 3-mal. Abbrechen: <code>DELETE /llmproxy/jobs/&lt;id&gt;</code>
+    oder Löschen in der ComfyUI-Queue, beides wird als <em>cancelled</em> vermerkt.</p>
+  <div class="overflow-x-auto">
+    <table class="w-full text-left text-sm">
+      <thead><tr><th>Status</th><th>prompt_id</th><th>Client</th><th>Quelle</th><th>Workflow</th><th>Neu eingereicht</th><th>angelegt</th><th>wartet seit</th><th>geändert</th><th>Abgleich</th></tr></thead>
+      <tbody id="cq-open"></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card mb-4">
+  <h2 class="font-semibold text-[#b4befe] mb-3">Zuletzt abgeschlossen <span class="text-xs text-[#7f849c] font-normal">(letzte 20)</span></h2>
+  <div class="overflow-x-auto">
+    <table class="w-full text-left text-sm">
+      <thead><tr><th>Status</th><th>prompt_id</th><th>Client</th><th>Quelle</th><th>Workflow</th><th>Neu eingereicht</th><th>angelegt</th><th>Dauer</th><th>abgeschlossen</th><th>Fehler</th></tr></thead>
+      <tbody id="cq-finished"></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Alle Werte kommen per textContent ins DOM (Client-Namen, Workflow-Hinweise und
+// Fehlertexte sind nutzergesteuert) -- nie innerHTML mit Daten.
+const IS_ADMIN = {{ 'true' if request.session.get('role') == 'admin' else 'false' }};
+const STATUS_COLORS = {queued: '#89b4fa', running: '#a6e3a1', pending: '#f9e2af',
+                       done: '#a6e3a1', error: '#f38ba8', failed: '#f38ba8', cancelled: '#7f849c'};
+// Abgleich ComfyUI-Queue (Ist) gegen comfy_jobs (Soll): Text, Farbe, Erklärung
+const ABGLEICH = {
+  ok:         ['✓ deckungsgleich', '#a6e3a1', 'In beiden Listen'],
+  fremd:      ['⚠ nur in ComfyUI', '#f9e2af', 'Nicht über llmproxy /prompt eingereicht (z. B. ComfyUI-Oberfläche): wird nach einem ComfyUI-Neustart nicht neu eingereicht'],
+  abweichend: ['⚠ Status weicht ab', '#fab387', 'comfy_jobs hält ihn schon für abgeschlossen/abgebrochen, ComfyUI hat ihn noch'],
+  fehlt:      ['✗ fehlt in ComfyUI', '#f38ba8', 'Weder laufend noch wartend: llmproxy reicht ihn beim nächsten Abgleich neu ein (oder er ist gerade fertig geworden)'],
+  unbekannt:  ['? ComfyUI aus', '#7f849c', 'ComfyUI läuft nicht: Abgleich beim nächsten Start'],
+};
+const STATE_COLORS = {'läuft': '#a6e3a1', 'startet': '#f9e2af', 'gestoppt': '#7f849c',
+                      'nicht erreichbar': '#f38ba8'};
+
+if (!IS_ADMIN) document.querySelectorAll('.cq-admin').forEach(el => el.remove());
+
+function fmtTs(epoch) {
+  if (epoch === null || epoch === undefined) return '—';
+  return new Date(epoch * 1000).toLocaleString('de-DE', {day: '2-digit', month: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit'});
+}
+
+function cell(text, opts) {
+  const td = document.createElement('td');
+  td.textContent = (text === null || text === undefined || text === '') ? '—' : String(text);
+  if (opts && opts.mono) td.className = 'font-mono text-xs';
+  if (opts && opts.color) td.style.color = opts.color;
+  if (opts && opts.title) td.title = String(opts.title);
+  return td;
+}
+
+function shortId(id) { return id ? String(id).slice(0, 8) : ''; }
+
+function fmtDur(s) {
+  if (s === null || s === undefined || s < 0) return '—';
+  s = Math.round(s);
+  if (s < 60) return `${s} s`;
+  if (s < 3600) return `${Math.floor(s / 60)} min ${s % 60} s`;
+  return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
+}
+
+function abgleichCell(key) {
+  const a = ABGLEICH[key] || [key || '—', '#a6adc8', ''];
+  const td = cell(a[0], {color: a[1], title: a[2]});
+  if (key && key !== 'ok') td.style.fontWeight = '600';
+  return td;
+}
+
+function fillTable(tbodyId, rows, colspan, emptyText, rowFn) {
+  const tb = document.getElementById(tbodyId);
+  tb.replaceChildren();
+  if (!rows || !rows.length) {
+    const tr = document.createElement('tr');
+    const td = cell(emptyText);
+    td.colSpan = colspan;
+    td.className = 'text-[#585b70] text-center py-3';
+    tr.appendChild(td);
+    tb.appendChild(tr);
+    return;
+  }
+  for (const r of rows) {
+    const tr = document.createElement('tr');
+    for (const td of rowFn(r)) tr.appendChild(td);
+    tb.appendChild(tr);
+  }
+}
+
+function idCell(id) { return cell(shortId(id), {mono: true, title: id}); }
+
+function render(d) {
+  const c = d.comfyui || {};
+  const st = document.getElementById('cq-state');
+  st.textContent = c.state || 'unbekannt';
+  st.style.color = STATE_COLORS[c.state] || '#a6adc8';
+
+  const live = document.getElementById('cq-live');
+  live.replaceChildren();
+  const q = d.queue || {running: [], pending: []};
+  const pairs = [
+    ['Zustand', c.state],
+    ['beschäftigt', c.busy ? 'ja' : 'nein'],
+    ['läuft / wartet', `${q.running.length} / ${q.pending.length}`],
+    ['offene Aufträge', (d.jobs && d.jobs.open || []).length],
+    ['Leerlauf', c.idle_s === null || c.idle_s === undefined ? '—' : `${c.idle_s} s`],
+    ['Idle-Unload nach', c.idle_unload_s ? `${c.idle_unload_s} s` : 'nie'],
+    ['Autostart', c.autostart ? 'an' : 'aus'],
+  ];
+  if (c.error) pairs.push(['Fehler', c.error]);
+  for (const [k, v] of pairs) {
+    const dt = document.createElement('dt'); dt.className = 'text-[#7f849c]'; dt.textContent = k;
+    const dd = document.createElement('dd'); dd.textContent = (v === null || v === undefined) ? '—' : String(v);
+    live.append(dt, dd);
+  }
+
+  const now = d.now || Date.now() / 1000;
+  const qItems = [...q.running, ...q.pending];
+  const openJobs = (d.jobs && d.jobs.open) || [];
+
+  // Zusammenfassung der Abweichungen zwischen beiden Listen
+  const diff = document.getElementById('cq-diff');
+  const counts = {};
+  for (const it of qItems) if (it.abgleich && it.abgleich !== 'ok') counts[it.abgleich] = (counts[it.abgleich] || 0) + 1;
+  for (const j of openJobs) if (j.abgleich === 'fehlt') counts.fehlt = (counts.fehlt || 0) + 1;
+  const keys = Object.keys(counts);
+  diff.replaceChildren();
+  if (keys.length) {
+    const head = document.createElement('div');
+    head.className = 'font-semibold mb-1 text-[#f9e2af]';
+    head.textContent = 'Abweichungen zwischen ComfyUI-Queue und offenen Aufträgen';
+    diff.appendChild(head);
+    for (const k of keys) {
+      const line = document.createElement('div');
+      line.style.color = ABGLEICH[k][1];
+      line.textContent = `${counts[k]} × ${ABGLEICH[k][0]}: ${ABGLEICH[k][2]}`;
+      diff.appendChild(line);
+    }
+    diff.style.display = '';
+  } else {
+    diff.style.display = 'none';
+  }
+
+  fillTable('cq-queue', qItems, 10,
+    c.state === 'läuft' ? 'Queue leer' : `ComfyUI ${c.state || ''} — keine Queue`, it => [
+      cell(it.where === 'running' ? 'läuft' : 'wartet', {color: STATUS_COLORS[it.where]}),
+      cell(it.number),
+      idCell(it.prompt_id),
+      cell(it.token_name),
+      cell(it.source),
+      cell(fmtTs(it.created_at)),
+      cell(it.created_at ? fmtDur(now - it.created_at) : null),
+      cell(it.hint),
+      cell(it.requeues),
+      abgleichCell(it.abgleich),
+    ]);
+
+  fillTable('cq-open', openJobs, 10, 'Keine offenen Aufträge', j => [
+    cell(j.in_comfy === 'running' ? 'läuft' : j.in_comfy === 'pending' ? 'wartet' : 'queued',
+         {color: STATUS_COLORS[j.in_comfy || 'queued']}),
+    idCell(j.prompt_id),
+    cell(j.token_name),
+    cell(j.source),
+    cell(j.hint),
+    cell(j.requeues),
+    cell(fmtTs(j.created_at)),
+    cell(fmtDur(now - j.created_at)),
+    cell(fmtTs(j.updated_at)),
+    abgleichCell(j.abgleich),
+  ]);
+
+  fillTable('cq-finished', d.jobs && d.jobs.finished, 10, 'Noch nichts abgeschlossen', j => [
+    cell(j.status, {color: STATUS_COLORS[j.status]}),
+    idCell(j.prompt_id),
+    cell(j.token_name),
+    cell(j.source),
+    cell(j.hint),
+    cell(j.requeues),
+    cell(fmtTs(j.created_at)),
+    cell(fmtDur(j.updated_at - j.created_at), {title: 'Einreichen bis Abschluss (inkl. Wartezeit)'}),
+    cell(fmtTs(j.updated_at)),
+    cell(j.error, {title: j.error || ''}),
+  ]);
+
+  fillTable('cq-res', d.reservations, IS_ADMIN ? 5 : 4, 'Keine aktive Reservierung', r => {
+    const tds = [cell(r.name), cell(r.art), cell(r.zweck), cell(fmtTs(r.end_ts))];
+    if (IS_ADMIN) tds.push(cell(r.created_by));
+    return tds;
+  });
+}
+
+let loading = false;
+async function refresh() {
+  if (loading || document.hidden) return;
+  loading = true;
+  const err = document.getElementById('cq-error');
+  try {
+    const r = await fetch('/api/comfy/queue', {cache: 'no-store'});
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || `HTTP ${r.status}`);
+    render(d);
+    err.style.display = 'none';
+    document.getElementById('cq-updated').textContent = 'aktualisiert ' + new Date().toLocaleTimeString('de-DE');
+  } catch (e) {
+    err.textContent = '⚠ ' + e.message;
+    err.style.display = '';
+  } finally {
+    loading = false;
+  }
+}
+refresh();
+setInterval(refresh, 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+</script>
+{% endblock %}

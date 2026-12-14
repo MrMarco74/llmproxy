@@ -1,3 +1,6 @@
 fastapi
 uvicorn[standard]
 psutil
+nvidia-ml-py
+# CPU-Temperatur/Mainboard-Lüfter über LibreHardwareMonitorLib (nur Windows)
+pythonnet; sys_platform == "win32"

@@ -328,7 +328,7 @@ function renderDetail(rows) {
     const tr = document.createElement('tr');
     tr.className = "border-b border-[#313244] hover:bg-[#181825]";
     tr.innerHTML = `
-      <td class="p-3 text-xs text-[#7f849c]">${escHtml(r.ts || '')}</td>
+      <td class="p-3 text-xs text-[#7f849c]">${escHtml(fmtTs(r.ts))}</td>
       <td class="p-3 text-xs font-mono text-[#89b4fa]">${escHtml(r.token_name || '—')}</td>
       <td class="p-3 text-xs font-mono text-[#cdd6f4]">${escHtml(r.client_ip || '—')}</td>
       <td class="p-3 text-xs text-[#cdd6f4]">${escHtml(r.model || '')}</td>

@@ -1,0 +1,120 @@
+{
+  "1": {
+    "class_type": "CheckpointLoaderSimple",
+    "inputs": {
+      "ckpt_name": "realvisxlV50_bakedvae_fp16.safetensors"
+    },
+    "_meta": {
+      "title": "Checkpoint"
+    }
+  },
+  "2": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "Marco.jpeg"
+    },
+    "_meta": {
+      "title": "Bild zum Vergroessern"
+    }
+  },
+  "3": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "RAW photo, a nude woman lying on a bed, natural skin texture, detailed skin pores, soft window light, shallow depth of field, shot on 85mm f/1.4, photorealistic, highly detailed, 8k uhd",
+      "clip": [
+        "1",
+        1
+      ]
+    },
+    "_meta": {
+      "title": "Prompt positiv"
+    }
+  },
+  "4": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "embedding:negativeXL_D, embedding:unaestheticXL_bp5, cartoon, anime, 3d render, painting, illustration, cgi, doll, plastic skin, airbrushed, worst quality, low quality, bad anatomy, bad hands, extra fingers, watermark, text",
+      "clip": [
+        "1",
+        1
+      ]
+    },
+    "_meta": {
+      "title": "Prompt negativ"
+    }
+  },
+  "5": {
+    "class_type": "UpscaleModelLoader",
+    "inputs": {
+      "model_name": "4x_NMKD-Siax_200k.pth"
+    },
+    "_meta": {
+      "title": "Upscale-Modell"
+    }
+  },
+  "6": {
+    "class_type": "UltimateSDUpscale",
+    "inputs": {
+      "image": [
+        "2",
+        0
+      ],
+      "model": [
+        "1",
+        0
+      ],
+      "positive": [
+        "3",
+        0
+      ],
+      "negative": [
+        "4",
+        0
+      ],
+      "vae": [
+        "1",
+        2
+      ],
+      "upscale_by": 2.0,
+      "seed": 123456789,
+      "steps": 16,
+      "cfg": 6.0,
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "denoise": 0.25,
+      "upscale_model": [
+        "5",
+        0
+      ],
+      "mode_type": "Linear",
+      "tile_width": 768,
+      "tile_height": 768,
+      "mask_blur": 12,
+      "tile_padding": 48,
+      "seam_fix_mode": "Half Tile",
+      "seam_fix_denoise": 0.8,
+      "seam_fix_width": 64,
+      "seam_fix_mask_blur": 12,
+      "seam_fix_padding": 24,
+      "force_uniform_tiles": true,
+      "tiled_decode": true,
+      "batch_size": 1
+    },
+    "_meta": {
+      "title": "Ultimate SD Upscale 2x"
+    }
+  },
+  "7": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "6",
+        0
+      ],
+      "filename_prefix": "nsfw/%year%-%month%-%day%/10_ultimate_upscale"
+    },
+    "_meta": {
+      "title": "Speichern"
+    }
+  }
+}

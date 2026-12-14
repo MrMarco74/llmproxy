@@ -137,15 +137,103 @@ inzwischen auch geschützt) verlangen den `X-Admin-Token`-Header (gleicher Mecha
 Der aktuelle Zustand von `stop_all`, `ollama_locked` und `ollama_lock_auto` wird zusätzlich
 über `/health` und `/status` ausgegeben (`/status/gpu` nur `ollama_locked`, ohne Herkunft).
 
-#### Automatischer Ollama-Lock bei aktiver ComfyUI-Queue
+#### ComfyUI on demand: Autostart, Ollama-Lock, Idle-Unload
 
-`_poll_comfyui_queue()` pollt alle 10s `GET <gpu-host>:8188/queue`. Ist `queue_running` oder
-`queue_pending` nicht leer, wird `_set_ollama_lock(True, auto=True, ...)` aufgerufen — intern,
-ohne `X-Admin-Token` (kein HTTP-Request, direkter Funktionsaufruf). Ist die Queue leer **und**
-der aktuelle Lock wurde vom Poller selbst gesetzt (`_ollama_lock_auto == True`), wird er wieder
-aufgehoben. Ein manuell per `/maintenance/ollama-lock` gesetzter Lock (`auto=False`) wird vom
-Poller **nicht** angetastet, auch wenn die Queue leer ist — erst ein manuelles
-`/maintenance/ollama-unlock` gibt ihn wieder frei. Das ComfyUI-Analogon zu `_poll_gaming_mode()`.
+Die GPU gehört ComfyUI, solange dessen Prozess läuft. `_poll_comfyui_queue()` ruft alle 5s
+`_comfy_tick()` auf, das `GET <gpu-host>:8188/queue` abfragt:
+
+- **ComfyUI läuft** → `_set_ollama_lock(True, auto=True, ...)` (lokale Ollama-Modelle werden
+  evicted, Frontier-Anfragen/-Fallback funktionieren weiter).
+- **Autostart**: Die erste Anfrage an `:18189` (`POST /prompt`, Uploads, das Öffnen der UI unter
+  `/`) startet ComfyUI über den gpu-agent (`POST /comfyui/start` → Scheduled Task
+  `StartComfyUI` auf gpuhost) und wartet bis `GET /system_stats` antwortet (`start_timeout_s`).
+  Andere GETs und WebSocket-Connects starten ComfyUI **nicht**, damit ein vergessener
+  Browser-Tab es nach dem Unload nicht per Reconnect zurückholt. WebSockets werden bei
+  gestopptem ComfyUI angenommen und erst mit dem Start upstream verbunden (Open WebUI verbindet
+  `/ws` vor dem `/prompt`).
+- **Idle-Unload**: Queue leer, keine offenen Abrechnungen und `idle_unload_s` ohne Aktivität →
+  `POST /comfyui/stop` beendet den Prozess (nur so wird das ganze VRAM frei, ComfyUIs `/free`
+  lässt den CUDA-Kontext stehen) und ein Auto-Lock wird aufgehoben.
+- Ein manuell per `/maintenance/ollama-lock` gesetzter Lock (`auto=False`) wird **nie**
+  automatisch aufgehoben.
+
+`config/comfyui.yaml` (optional, Defaults: `autostart: true`, `idle_unload_s: 600` (0 = nie),
+`start_timeout_s: 180`). Manuell: `POST /maintenance/comfyui-start` bzw.
+`POST /maintenance/comfyui-stop` (`?force=true` bei laufenden Renders), Zustand unter
+`comfyui` in `/health` und `/status`.
+
+**Auth & Abrechnung auf `:18189`**: gleiche Client-Tokens wie für Ollama, Pflicht
+(`Authorization: Bearer`, für Browser einmal `?token=...`, danach Cookie
+`llmproxy_comfy_token`). Stop-All, Gaming-Mode, gesperrte Clients und das Tagesbudget greifen.
+Jeder Render landet nach Abschluss (aus `GET /history/<prompt_id>`) als Zeile in `requests`:
+`model = comfyui:<checkpoint/unet>`, `gpu_seconds` (reine Ausführung), `images`,
+`duration_s` (Einreichen bis Ende), `comfy_prompt_id`. Tokens bleiben 0; der Chargeback-Summary
+summiert `gpu_seconds`/`images` mit.
+
+**Netz**: ComfyUI hat keine eigene Auth. Auf gpuhost blockt die Firewall-Regel
+`ComfyUI 8188 only llmproxy` (gpu-agent-gpuhost.yml in LabControl) jeden Remote-Zugriff außer vom
+Proxy-Host, loopback bleibt offen. `/comfyui/start|stop` im gpu-agent nehmen nur loopback und
+`GPU_AGENT_CONTROL_ALLOW` an.
+
+#### Dauerhafte Auftrags-Warteschlange (`comfy_jobs`)
+
+ComfyUI vergisst bei jedem Stopp (gpu-wachter, Absturz) seine Warteschlange. `_comfy_submit` gibt
+deshalb jedem Auftrag eine eigene `prompt_id` (UUID, ComfyUI übernimmt sie) und speichert den Body
+in der Tabelle `comfy_jobs`. `_comfy_requeue()` läuft in jedem Tick (bevor ComfyUI als laufend gilt)
+und nach jedem Start in `_comfy_ensure_running`:
+
+- Ein Auftrag in `/queue` braucht nichts.
+- Ein Auftrag in `/history` wird `done` bzw. `error`.
+- Fehlt er in beiden, zweimal in Folge (oder ist ComfyUI frisch hochgekommen), wird er mit
+  **derselben `prompt_id`** neu eingereicht. Clients, die `/history/<id>` abfragen, merken davon
+  nichts. Das geht höchstens `requeue_max` (comfyui.yaml, Standard 3) Mal, danach wird er
+  `failed` und es kommt eine Benachrichtigung.
+- Aufträge jünger als 30 s und nicht abfragbare History zählen nicht als Verlust.
+- Der Abgleich läuft unter einem Lock und holt `/queue` selbst; Aufträge, die erst nach dieser
+  Momentaufnahme gespeichert wurden, bleiben außen vor. So reichen Tick und Kaltstart nichts doppelt ein.
+- Neueinreichung: 4xx von ComfyUI → `failed`; 5xx/Netzfehler → nächste Runde erneut, ohne Versuch zu zählen.
+- Bei Reservierung `frei` und vor jedem Entladen wird nur abgeglichen (fertige → `done`), nicht neu eingereicht.
+- Eine `prompt_id`, die schon einem anderen Token gehört, lehnt `/prompt` mit 409 ab.
+
+Solange offene Aufträge existieren, gibt es kein Idle-Unload. Einen Autostart nur für offene
+Aufträge gibt es bewusst nicht (er würde gegen den gpu-wachter kämpfen): ComfyUI kommt per
+Client-`/prompt`, UI oder gpu-wachter wieder. Erledigte Einträge werden nach 7 Tagen gelöscht.
+Stand (Token, nur eigene Aufträge): `GET /llmproxy/jobs?status=queued`, `GET /llmproxy/jobs/<prompt_id>`.
+Über die UI (`/api/prompt`, Passthrough) Eingereichtes ist nicht erfasst.
+Admin-Gesamtsicht (alle Tokens): `GET /admin/comfy/queue` (nur Rolle `admin`, `?finished_limit=20`) liefert
+ComfyUI-Zustand (`läuft`/`startet`/`gestoppt`/`nicht erreichbar`), ComfyUIs eigene `/queue` (laufend/wartend, je
+`prompt_id`, Token, Einreichzeit, Workflow-Hinweis = Checkpoint/UNet, nie der Prompt-Text), offene und zuletzt
+abgeschlossene `comfy_jobs` sowie aktive Reservierungen mit `created_by`. Nur lesend: startet ComfyUI nie; bei
+gestopptem ComfyUI wird `/queue` gar nicht gefragt, sonst mit 3 s Timeout.
+
+#### GPU-Reservierung (`gpu_reservations`)
+
+`POST /llmproxy/gpu/reservations` mit `{"name", "zweck", "dauer_min", "art"}` (Token nötig; `dauer_min`
+1 bis 240 bei `frei`, bis 1440 bei `comfyui`, überschreibbar per `reservation_max_min_<art>`),
+`DELETE /llmproxy/gpu/reservations/<id>` (nur Ersteller-Token oder Admin, sonst 403),
+`GET /llmproxy/gpu/reservations` (ohne Token, für den gpu-wachter; ohne `created_by`).
+`frei` ist auf 4 h begrenzt: genug für einen Godot-Testlauf oder eine Spielsitzung, eine vergessene
+Reservierung blockiert die GPU höchstens einen Nachmittag. CLI: `scripts/gpu_reservierung.py list|reserve|release|check`.
+
+- `art=frei` (z. B. Godot-GPU-Tests):
+  - ComfyUI-Start antwortet 503 mit Name und Ende.
+  - Ein laufendes ComfyUI wird entladen, sobald seine Queue leer ist.
+  - Offene Aufträge warten.
+  - Der Ollama-Auto-Lock bleibt gesetzt, LLMs über den Proxy bekommen also 503.
+  - Der gpu-wachter auf gpuhost stoppt llama-swap und comfyui wie bei einem Spiel.
+- `art=comfyui`: kein Idle-Unload, und der gpu-wachter stoppt ComfyUI auch bei einem laufenden Spiel nicht.
+- `art=benchmark` (Vorrang für Messläufe, legt llmbenchy selbst an):
+  - Lokale LLM-Anfragen aller anderen bekommen 503 mit `Retry-After` (im Log `benchmark_priority`);
+    `/v1/chat/completions` weicht für Frontier-berechtigte Clients auf ein konfiguriertes Fallback aus.
+    Frontier-Modelle bleiben erreichbar.
+  - Durch darf nur der Ersteller: gleicher Client-Name oder gleiche IP.
+  - ComfyUI wie bei `frei`: kein Start, keine neuen Aufträge, Entladen bei leerer Queue. Laufende und
+    schon wartende Aufträge werden nicht abgebrochen.
+  - Höchstens 15 min, Verlängern per `PATCH .../reservations/<id>` `{"dauer_min"}`. Exklusiv gegenüber
+    `frei` und fremden `benchmark` (409).
+  - Dieselben Routen liegen auch auf dem LLM-Port 11435 unter `/gpu/reservations`; das GET dort
+    meldet zusätzlich `fremde_anfragen`, `comfyui_aktiv`, `ollama_locked`.
+  - Nicht erfasst: Clients, die auf gpuhost direkt mit llama-swap (`localhost:8080`) sprechen.
 
 ### Debug
 
@@ -182,6 +270,24 @@ Bei Auto-Routing: `X-LLM-Routed-From: <original_model>`
 ## 3. Datenbank-Schema
 
 Datei: `/root/.llmproxy.db` (SQLite, WAL-Mode)
+
+### Zeitstempel-Konvention
+
+Der Proxy-Host läuft auf UTC, ausgewertet wird in lokaler Zeit. Deshalb:
+
+* **`ts`-Spalten**: ISO-8601 in **UTC mit explizitem Offset**
+  (`2026-09-13T11:00:00+00:00`, Sekundenauflösung, geschrieben von `_ts()`).
+  Der Offset ist wichtig, nicht Kosmetik: ohne ihn liest JS `new Date(ts)` den
+  Wert als *lokale* Zeit — daher waren die Dashboard-Charts um den Offset
+  verschoben. Lexikografische Sortierung bleibt korrekt.
+* **`date`-Spalten und Tagesgrenzen** (Budgets, Tagesreports, Retention von
+  `requests`): **lokales** Kalenderdatum in `LLMPROXY_TZ` (Default
+  `Europe/Berlin`, siehe `_local_date()`). Sonst würde eine Anfrage um 23:00 Uhr
+  Ortszeit auf den Folgetag gebucht und das Tagesbudget um 02:00 Uhr zurückgesetzt.
+* **Altbestand** ohne Offset stammt vom UTC-Host und wird von `_parse_ts()` als
+  UTC gelesen. `scripts/migrate_timestamps.py --apply` zieht ihn nach
+  (idempotent; ergänzt den Offset, rechnet `requests.date` neu). `budgets.date`
+  bleibt unverändert — dort gibt es keinen Timestamp zum Umrechnen.
 
 ### Tabelle `requests`
 
@@ -445,6 +551,26 @@ never_evict:
   - "<model_name>"               # Exakte Modellnamen
 ```
 
+Ablauf pro Durchlauf (`_evict_once`, alle 60s):
+
+1. Nur GPUs oberhalb `vram_threshold_pct` betrachten.
+2. Kandidaten aus `_loaded_models`, deren letzte Anfrage älter als
+   `eviction_timeout_min` ist und die nicht in `never_evict` stehen.
+3. **Frisches `/api/ps`** abfragen und nur Modelle anfassen, die dort *jetzt*
+   stehen. Grund: `_loaded_models` ist bis zu 5s alt, und ein
+   `keep_alive: 0`-Request auf ein nicht geladenes Modell **lädt** es
+   (llama-server-Start, ~9–19s für ein 27B) statt es zu entladen.
+4. Entladen via `POST /api/generate {"keep_alive": 0}`, danach den Erfolg über
+   ein zweites `/api/ps` **verifizieren**.
+5. Nur ein verifizierter Unload erzeugt `model_evicted` (Notification +
+   `failures`-Zeile). Bleibt das Modell geladen (belegter Runner), gibt es
+   `evict_failed` und eine Sperrzeit von 30min für dieses Modell
+   (`EVICT_RETRY_COOLDOWN_S`).
+
+Vorher wurde der Unload nie geprüft, Fehler mit `except Exception: pass`
+verschluckt und trotzdem Erfolg gemeldet — in 14 Tagen 909 `model_evicted`-Events,
+dasselbe Modell bis zu 7x im Minutenabstand, während das VRAM bei 89–90% blieb.
+
 ### `notifications.yaml`
 
 ```yaml
@@ -455,6 +581,73 @@ events:
 Verfügbare Events: `gaming_mode_start`, `gaming_mode_end`, `budget_warning`, `budget_exceeded`, `tps_anomaly`, `thermal_warning`, `model_evicted`, `load_shedding`, `weekly_report`
 
 Notifications werden intern in der SQLite-Tabelle `notifications` gespeichert und über den SSE-Stream als `unread_count` an alle Clients übermittelt.
+
+`thermal_warning` feuert nur bei **Zustandswechsel**: ab `THERMAL_WARN_C` (80°C)
+einmal, Entwarnung erst unterhalb `THERMAL_WARN_C - THERMAL_HYSTERESIS_C` (75°C).
+Ohne diese Hysterese meldete `_poll_hardware` bei jedem Poll (alle 2s) — 33.620
+Notifications in 14 Tagen für eine Handvoll heißer Phasen. Fällt der gpu-agent
+aus, wird der Warn-Zustand verworfen, damit die nächste echte Überhitzung nicht
+stumm bleibt.
+
+### `retention.yaml`
+
+```yaml
+requests_days:        180   # hängt an der date-Spalte (lokales Datum)
+failures_days:         14
+notifications_days:    30
+guardrail_events_days: 30
+admin_actions_days:   365
+interval_h:            24   # Abstand der automatischen Läufe
+vacuum:              true
+```
+
+Der Lauf (`_retention_loop` → `_prune_old_rows`) räumt selbstständig auf;
+derselbe Code steckt hinter `POST /maintenance/cleanup`. Vorher existierten die
+Grenzen nur als Konstante für diesen manuellen Endpunkt — der in der Praxis nie
+aufgerufen wurde (kein einziger Eintrag in `admin_actions`), die DB wuchs also
+unbegrenzt. Das `audit.log` rotiert separat über
+`config/logrotate/llmproxy` (täglich, 14 Generationen, `0640 root adm`).
+
+### `model_aliases.yaml`
+
+```yaml
+aliases:
+  "<angefragter Name>": "<echter Modellname>"
+```
+
+Bildet Modellnamen von Clients auf vorhandene Modelle ab — gedacht für Clients,
+die man nicht selbst anfassen kann (z.B. ein Cron-Job, dessen Modell umbenannt
+oder gelöscht wurde; ohne Alias läuft er in einen 404, den nur das Proxy-Log
+sieht). Gilt für `/api/chat`, `/api/generate`, `/v1/chat/completions`,
+`/v1/messages` und die Embeddings-Endpunkte. Der ursprüngliche Name landet in
+`requests.routed_from`. Ketten werden nicht verfolgt.
+
+Für **Frontier**-Modelle, bei denen nur der Name beim Provider abweicht, braucht
+es hier keinen Eintrag: `_frontier_upstream_model()` nimmt das `model_map` des
+Providers aus `frontier.yaml` oder entfernt ein führendes `models/`. Genau das
+war der Fall bei `models/gemini-3.6-flash` — Googles OpenAI-kompatibler Endpunkt
+kennt nur `gemini-3.6-flash`, das Präfix gehört zur nativen Gemini-API und
+führte zu HTTP 404. Ein Präfix, das zum Namen gehört
+(`anthropic/claude-3.5-sonnet` bei OpenRouter), bleibt unangetastet.
+
+### `wol.yaml`
+
+```yaml
+enabled: true
+mac: "<MAC des GPU-Hosts>"
+broadcast: "<Broadcast-Adresse>"
+port: 9
+cooldown_s: 300
+quiet_hours:            # lokale Zeit (LLMPROXY_TZ), `end` exklusiv
+  start: "01:00"
+  end:   "07:00"
+```
+
+In der Nachtruhe wird **kein** Magic Packet geschickt — der GPU-Host darf
+schlafen. Über Mitternacht gehende Fenster (z.B. 23:00–07:00) funktionieren.
+`quiet_hours: {}` schaltet die Nachtruhe ab. Die Defaults werden mit der Datei
+*gemergt*, damit neue Schlüssel auch bei einer bestehenden, von Ansible nie
+überschriebenen `wol.yaml` greifen.
 
 ### `guardrails.yaml`
 
@@ -702,3 +895,5 @@ Basis-URL: `http://<proxy-host>:18080`
 | POST | `/api/proxy/maintenance/ollama-lock` | — | Proxied `/maintenance/ollama-lock` — sperrt lokale Ollama-Modelle, entlädt VRAM |
 | POST | `/api/proxy/maintenance/ollama-unlock` | — | Proxied `/maintenance/ollama-unlock` — hebt den Ollama-Lock auf |
 | GET | `/api/proxy/health` | — | Proxied `/health` (u.a. `ollama_locked`, `stop_all`, `gaming_mode`) |
+| GET | `/comfy-queue` | — | HTML „ComfyUI-Warteschlange“ (alle Rollen lesend), lädt alle 5 s `/api/comfy/queue` neu |
+| GET | `/api/comfy/queue` | — | Proxied `/admin/comfy/queue` (Service-Key des Dashboards); `created_by` der Reservierungen nur für Rolle `admin`. ComfyUIs Queue holt der Proxy, der Container spricht gpuhost:8188 nie an. |

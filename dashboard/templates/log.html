@@ -147,6 +147,9 @@ let currentTotal = 0;
 let clientsList = [];
 let fullConfig = null;
 
+// ?id=123 (Links aus der Log-Analyse) zeigt genau diesen Eintrag, bis "Zurücksetzen".
+let filterId = new URLSearchParams(location.search).get('id') || '';
+
 async function init() {
   await fetchClients();
   await fetchConfig();
@@ -201,6 +204,7 @@ async function loadData() {
     is_frontier: document.getElementById('filter_frontier').value,
     has_thinking: document.getElementById('filter_has_thinking').checked ? '1' : ''
   });
+  if (filterId) params.set('id', filterId);
   
   try {
     const res = await fetch(`/api/log?${params.toString()}`);
@@ -232,8 +236,9 @@ function renderTable(rows) {
        if(!e.target.closest('button')) toggleDetails(r.id);
     };
     
-    const timeParts = (r.ts || '').split('T');
-    const timePart = timeParts.length > 1 ? timeParts[1].substring(0,8) : (r.ts||'').substring(0,8);
+    // Vorher wurde die Uhrzeit aus dem ts-String geschnitten — damit stand
+    // dort UTC, obwohl es wie Ortszeit aussah.
+    const timePart = fmtTime(r.ts);
     const tsHtml = `<span id="chev_${r.id}" class="inline-block text-[#7f849c] transition-transform mr-1">▸</span><span class="text-[#cdd6f4]">${r.date||''}</span><br><span class="text-[#7f849c] text-[10px] ml-3">${timePart}</span>`;
     
     const clientName = r.token_name || r.client_ip || '—';
@@ -312,6 +317,7 @@ function applyFilters() {
 }
 
 function resetFilters() {
+  filterId = '';
   document.getElementById('filter_token').value = "";
   document.getElementById('filter_date_from').value = "";
   document.getElementById('filter_date_to').value = "";

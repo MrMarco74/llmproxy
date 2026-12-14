@@ -1,0 +1,461 @@
+{
+  "1": {
+    "class_type": "OllamaConnectivityV2",
+    "inputs": {
+      "url": "http://127.0.0.1:11434",
+      "model": "qwen3.5-9b-uncensored:q6_k",
+      "keep_alive": 0,
+      "keep_alive_unit": "minutes"
+    },
+    "_meta": {
+      "title": "Ollama: qwen3.5-9b-uncensored:q6_k"
+    }
+  },
+  "2": {
+    "class_type": "OllamaOptionsV2",
+    "inputs": {
+      "enable_mirostat": false,
+      "mirostat": 0,
+      "enable_mirostat_eta": false,
+      "mirostat_eta": 0.1,
+      "enable_mirostat_tau": false,
+      "mirostat_tau": 5.0,
+      "enable_num_ctx": true,
+      "num_ctx": 4096,
+      "enable_repeat_last_n": false,
+      "repeat_last_n": 64,
+      "enable_repeat_penalty": true,
+      "repeat_penalty": 1.15,
+      "enable_temperature": true,
+      "temperature": 0.9,
+      "enable_seed": true,
+      "seed": 123456789,
+      "enable_stop": false,
+      "stop": "",
+      "enable_tfs_z": false,
+      "tfs_z": 1.0,
+      "enable_num_predict": true,
+      "num_predict": 220,
+      "enable_top_k": true,
+      "top_k": 50,
+      "enable_top_p": true,
+      "top_p": 0.95,
+      "enable_min_p": false,
+      "min_p": 0.0,
+      "debug": false
+    },
+    "_meta": {
+      "title": "Ollama-Optionen"
+    }
+  },
+  "3": {
+    "class_type": "OllamaGenerateV2",
+    "inputs": {
+      "system": "You write prompts for a Pony/Illustrious SDXL image model.\nRules:\n- Output ONLY a comma-separated list of booru-style tags.\n- No prose, no explanation, no quotes, no trailing period.\n- Start with subject count and framing, e.g. '1girl, solo'.\n- Then body and pose, then clothing or nudity, then setting, lighting and camera angle.\n- 25 to 40 tags. Concrete and visual only; never abstract moods.\n- Do NOT add quality, score or resolution tags such as 'masterpiece', '8k' or 'photorealistic'. Those are prepended automatically.\n- Everything depicted is an adult. Never use tags implying youth, school settings, or small body types.",
+      "prompt": "a woman lying on her back on rumpled bedsheets in the late afternoon, seen from above",
+      "think": false,
+      "keep_context": false,
+      "format": "text",
+      "connectivity": [
+        "1",
+        0
+      ],
+      "options": [
+        "2",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "<<< HIER die Bildidee eintippen"
+    }
+  },
+  "4": {
+    "class_type": "StringConcatenate",
+    "inputs": {
+      "string_a": "score_9, score_8_up, score_7_up, source_photo",
+      "string_b": [
+        "3",
+        0
+      ],
+      "delimiter": ", "
+    },
+    "_meta": {
+      "title": "Qualitaetstags davor"
+    }
+  },
+  "5": {
+    "class_type": "ShowText|pysssss",
+    "inputs": {
+      "text": [
+        "4",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "fertiger Prompt"
+    }
+  },
+  "6": {
+    "class_type": "CheckpointLoaderSimple",
+    "inputs": {
+      "ckpt_name": "ponyDiffusionV6XL.safetensors"
+    },
+    "_meta": {
+      "title": "Checkpoint"
+    }
+  },
+  "7": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": [
+        "4",
+        0
+      ],
+      "clip": [
+        "6",
+        1
+      ]
+    },
+    "_meta": {
+      "title": "Prompt positiv"
+    }
+  },
+  "8": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "score_6, score_5, score_4, source_cartoon, source_anime, embedding:zPDXL3, embedding:Stable_Yogis_PDXL_Negatives-neg, embedding:Stable_Yogis_Anatomy_Negatives-neg, worst quality, low quality, watermark, text, signature, bad hands, extra fingers, missing fingers, deformed, mutated",
+      "clip": [
+        "6",
+        1
+      ]
+    },
+    "_meta": {
+      "title": "Prompt negativ"
+    }
+  },
+  "9": {
+    "class_type": "EmptyLatentImage",
+    "inputs": {
+      "width": 832,
+      "height": 1216,
+      "batch_size": 1
+    },
+    "_meta": {
+      "title": "Leeres Latent"
+    }
+  },
+  "10": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "6",
+        0
+      ],
+      "seed": 123456789,
+      "steps": 30,
+      "cfg": 7.0,
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "positive": [
+        "7",
+        0
+      ],
+      "negative": [
+        "8",
+        0
+      ],
+      "latent_image": [
+        "9",
+        0
+      ],
+      "denoise": 1.0
+    },
+    "_meta": {
+      "title": "Sampler Basis"
+    }
+  },
+  "11": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "10",
+        0
+      ],
+      "vae": [
+        "6",
+        2
+      ]
+    },
+    "_meta": {
+      "title": "Decode Basis"
+    }
+  },
+  "12": {
+    "class_type": "UpscaleModelLoader",
+    "inputs": {
+      "model_name": "4x_NMKD-Siax_200k.pth"
+    },
+    "_meta": {
+      "title": "Upscale-Modell"
+    }
+  },
+  "13": {
+    "class_type": "ImageUpscaleWithModel",
+    "inputs": {
+      "upscale_model": [
+        "12",
+        0
+      ],
+      "image": [
+        "11",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "4x hochskalieren"
+    }
+  },
+  "14": {
+    "class_type": "ImageScale",
+    "inputs": {
+      "image": [
+        "13",
+        0
+      ],
+      "upscale_method": "lanczos",
+      "width": 1248,
+      "height": 1824,
+      "crop": "disabled"
+    },
+    "_meta": {
+      "title": "auf 1.5x zurueck"
+    }
+  },
+  "15": {
+    "class_type": "VAEEncode",
+    "inputs": {
+      "pixels": [
+        "14",
+        0
+      ],
+      "vae": [
+        "6",
+        2
+      ]
+    },
+    "_meta": {
+      "title": "Encode fuer Hires"
+    }
+  },
+  "16": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "6",
+        0
+      ],
+      "seed": 123456790,
+      "steps": 18,
+      "cfg": 6.0,
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "positive": [
+        "7",
+        0
+      ],
+      "negative": [
+        "8",
+        0
+      ],
+      "latent_image": [
+        "15",
+        0
+      ],
+      "denoise": 0.4
+    },
+    "_meta": {
+      "title": "Sampler Hires (denoise 0.40)"
+    }
+  },
+  "17": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "16",
+        0
+      ],
+      "vae": [
+        "6",
+        2
+      ]
+    },
+    "_meta": {
+      "title": "Decode Hires"
+    }
+  },
+  "18": {
+    "class_type": "UltralyticsDetectorProvider",
+    "inputs": {
+      "model_name": "bbox/face_yolov8m.pt"
+    },
+    "_meta": {
+      "title": "Gesichts-Detektor"
+    }
+  },
+  "19": {
+    "class_type": "UltralyticsDetectorProvider",
+    "inputs": {
+      "model_name": "bbox/hand_yolov8s.pt"
+    },
+    "_meta": {
+      "title": "Hand-Detektor"
+    }
+  },
+  "20": {
+    "class_type": "SAMLoader",
+    "inputs": {
+      "model_name": "sam_vit_b_01ec64.pth",
+      "device_mode": "AUTO"
+    },
+    "_meta": {
+      "title": "SAM"
+    }
+  },
+  "21": {
+    "class_type": "FaceDetailer",
+    "inputs": {
+      "image": [
+        "17",
+        0
+      ],
+      "model": [
+        "6",
+        0
+      ],
+      "clip": [
+        "6",
+        1
+      ],
+      "vae": [
+        "6",
+        2
+      ],
+      "guide_size": 512.0,
+      "guide_size_for": true,
+      "max_size": 1024.0,
+      "seed": 123456791,
+      "steps": 20,
+      "cfg": 6.0,
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "positive": [
+        "7",
+        0
+      ],
+      "negative": [
+        "8",
+        0
+      ],
+      "denoise": 0.45,
+      "feather": 5,
+      "noise_mask": true,
+      "force_inpaint": true,
+      "bbox_threshold": 0.5,
+      "bbox_dilation": 10,
+      "bbox_crop_factor": 3.0,
+      "sam_detection_hint": "center-1",
+      "sam_dilation": 0,
+      "sam_threshold": 0.93,
+      "sam_bbox_expansion": 0,
+      "sam_mask_hint_threshold": 0.7,
+      "sam_mask_hint_use_negative": "False",
+      "drop_size": 10,
+      "bbox_detector": [
+        "18",
+        0
+      ],
+      "wildcard": "",
+      "cycle": 1,
+      "sam_model_opt": [
+        "20",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "FaceDetailer Gesicht"
+    }
+  },
+  "22": {
+    "class_type": "FaceDetailer",
+    "inputs": {
+      "image": [
+        "21",
+        0
+      ],
+      "model": [
+        "6",
+        0
+      ],
+      "clip": [
+        "6",
+        1
+      ],
+      "vae": [
+        "6",
+        2
+      ],
+      "guide_size": 384.0,
+      "guide_size_for": true,
+      "max_size": 1024.0,
+      "seed": 123456792,
+      "steps": 20,
+      "cfg": 6.0,
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "positive": [
+        "7",
+        0
+      ],
+      "negative": [
+        "8",
+        0
+      ],
+      "denoise": 0.35,
+      "feather": 5,
+      "noise_mask": true,
+      "force_inpaint": true,
+      "bbox_threshold": 0.5,
+      "bbox_dilation": 10,
+      "bbox_crop_factor": 2.5,
+      "sam_detection_hint": "center-1",
+      "sam_dilation": 0,
+      "sam_threshold": 0.93,
+      "sam_bbox_expansion": 0,
+      "sam_mask_hint_threshold": 0.7,
+      "sam_mask_hint_use_negative": "False",
+      "drop_size": 10,
+      "bbox_detector": [
+        "19",
+        0
+      ],
+      "wildcard": "",
+      "cycle": 1
+    },
+    "_meta": {
+      "title": "FaceDetailer Haende"
+    }
+  },
+  "23": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "22",
+        0
+      ],
+      "filename_prefix": "nsfw/%year%-%month%-%day%/20_qwen_pony"
+    },
+    "_meta": {
+      "title": "Speichern"
+    }
+  }
+}

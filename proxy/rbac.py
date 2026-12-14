@@ -9,7 +9,6 @@ registration, before the helpers this router calls (_check_admin, _db,
 finished importing, so the circular import is safe.
 """
 
-import datetime
 import secrets
 import sqlite3
 
@@ -37,7 +36,7 @@ async def auth_verify(request: Request):
     if not row or row[2] or not bcrypt.checkpw(password.encode("utf-8"), row[0].encode("utf-8")):
         return {"ok": False}
     llmproxy._db().execute("UPDATE users SET last_login_at = ? WHERE username = ?",
-                            (datetime.datetime.utcnow().isoformat(), username))
+                            (llmproxy._ts(), username))
     llmproxy._db().commit()
     return {"ok": True, "role": row[1]}
 
@@ -63,7 +62,7 @@ async def create_user(request: Request):
     try:
         llmproxy._db().execute(
             "INSERT INTO users (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)",
-            (username, pw_hash, role, datetime.datetime.utcnow().isoformat())
+            (username, pw_hash, role, llmproxy._ts())
         )
         llmproxy._db().commit()
     except sqlite3.IntegrityError:
@@ -131,7 +130,7 @@ async def create_api_key(request: Request):
     llmproxy._db().execute(
         "INSERT INTO api_keys (key_id, secret_hash, owner_type, owner_name, role, created_at) "
         "VALUES (?, ?, ?, ?, ?, ?)",
-        (key_id, secret_hash, owner_type, owner_name, role, datetime.datetime.utcnow().isoformat())
+        (key_id, secret_hash, owner_type, owner_name, role, llmproxy._ts())
     )
     llmproxy._db().commit()
     return {"ok": True, "key_id": key_id, "bearer": f"{key_id}.{secret}",

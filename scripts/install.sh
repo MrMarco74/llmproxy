@@ -27,7 +27,7 @@ cp "$REPO_DIR/docker-compose.yml" "$INSTALL_DIR/docker-compose.yml"
 
 # Konfig-YAMLs flach nach INSTALL_DIR (CONFIG_DIR in llmproxy.py), nur wenn noch
 # nicht vorhanden (keine Überschreibung bestehender Live-Configs!)
-for f in clients.yaml tokens.yaml frontier.yaml fallback.yaml routing.yaml eviction.yaml notifications.yaml logging.yaml guardrails.yaml fail2ban.yaml pricing.yaml splunk.yaml; do
+for f in clients.yaml tokens.yaml frontier.yaml fallback.yaml routing.yaml eviction.yaml notifications.yaml logging.yaml guardrails.yaml fail2ban.yaml pricing.yaml splunk.yaml wol.yaml comfyui.yaml retention.yaml model_aliases.yaml; do
     if [ -f "$REPO_DIR/config/$f" ] && [ ! -f "$INSTALL_DIR/$f" ]; then
         echo "→ Kopiere $f (neu) …"
         cp "$REPO_DIR/config/$f" "$INSTALL_DIR/$f"
@@ -41,6 +41,24 @@ echo "→ Installiere Python-Abhängigkeiten …"
 pip3 install --quiet --break-system-packages --ignore-installed \
   -r "$INSTALL_DIR/requirements.txt" 2>/dev/null \
   || pip3 install --quiet --break-system-packages -r "$INSTALL_DIR/requirements.txt" || true
+
+# Log-Rotation für audit.log (sonst wächst die Datei unbegrenzt und bleibt
+# world-readable, obwohl Prompt-/Response-Texte darin stehen)
+echo "→ Installiere logrotate-Konfiguration …"
+cp "$REPO_DIR/config/logrotate/llmproxy" /etc/logrotate.d/llmproxy
+chmod 644 /etc/logrotate.d/llmproxy
+if [ -f /var/lib/llmproxy/audit.log ]; then
+    chmod 640 /var/lib/llmproxy/audit.log
+    chgrp adm /var/lib/llmproxy/audit.log 2>/dev/null || true
+fi
+
+# Timestamp-Migration (idempotent): hängt an Altzeilen den UTC-Offset an und
+# zieht requests.date auf das lokale Datum — siehe scripts/migrate_timestamps.py
+if [ -f /var/lib/llmproxy/llmproxy.db ]; then
+    echo "→ Migriere Timestamps (idempotent) …"
+    python3 "$REPO_DIR/scripts/migrate_timestamps.py" --apply || \
+      echo "  ! Migration fehlgeschlagen — manuell prüfen"
+fi
 
 # systemd-Unit
 echo "→ Installiere systemd-Unit …"
