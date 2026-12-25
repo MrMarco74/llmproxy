@@ -17,6 +17,10 @@
 #   - private Schlüssel / Tokens                                  -> Abbruch
 # Die Listen liegen bewusst NICHT im Repo, sie wären selbst das Leck.
 unset -f grep 2>/dev/null || true
+
+# Aus einem Hook gestartet erbt das Skript GIT_DIR & Co. In einem Worktree ist
+# GIT_DIR absolut: alle git-Befehle im Spiegel-Klon träfen dann das interne Repo.
+unset $(git rev-parse --local-env-vars)
 set -euo pipefail
 
 REPO_NAME="llmproxy"
